@@ -2162,3 +2162,42 @@ BOM 行的 `spec` 会随几何变化——钣金面积、铜排长度、（预�
 
 - `vitest` +6 → **128 passed**（价格键规则 / 价格本清洗与覆盖 / 算术 8 项 / 缺价不计数且明写 / priceSheet 标记）。
 - `tsc` / `build` / `verify:step` 全绿；场景 `scripts/scenarios/s-quote.mjs`，截图 `docs/shots/ui-v38-quote.png`。
+
+## 54 v3.9 只读分享页（给客户看的那一版）
+
+### 54.1 为什么不是"再做一个网页"
+v3.4 的分享链接已经把整个方案压进 URL（`#p=L1.…`），对方打开就能看，但他是**进到编辑器里**看的：面板能点、电芯能拖、Del 能删——一不小心就把你发的方案改成了别的样子，而且退出后本机草稿也被覆盖。给客户/外协的方案需要的是"能转能看能导出，但改不动"。
+所以只读页不是新页面，而是**同一个应用的一个模式**：链接多一个 `&v=1`，打开即进只读。
+
+### 54.2 编码（`src/io/shareLink.ts`）
+- `shareHref(current, payload, { view })` → `…#p=<片段>&v=1`；
+- `readShare(hash)` → `{ payload, view }`，按 `&` 切分 flags（`readShareHash` 保留给旧调用）；
+- 解析仍然纯字符串，不引入路由库：链接是发给微信/飞书的，越长越容易断行，多一个路由前缀都是负担。
+
+### 54.3 只读模式做了什么（`src/ui/App.tsx` + `src/view/Viewport.ts`）
+| 层 | 处理 |
+| --- | --- |
+| 打开方式 | `v=1` → 直接 `replaceDoc` 摆出来（不弹"收到分享方案"确认条），两次 `fitView` 覆盖动画尾巴 |
+| 顶栏 | 新建 / 导入 / 保存 / 参考件全部收起，只留「导出」；工程名输入框 `readOnly` |
+| 顶部条 | 琥珀色 `只读` 胶囊 + 方案名 + 「存到我的工程」+「×」退出（fixed 在 HUD 行，不占布局） |
+| 右侧面板 | 输入/选择/按钮 `pointer-events:none` + 降透明度——看得见参数，改不动 |
+| 视口 | `vp.setReadOnly(true)` 收掉拖壁手柄与阵列箭头（`updateGizmo` 短路）＋ App 侧对 `onMove / onArray / onArrayGrid / onBmsDrag / onPanelDrag / onPickPole / onWallDrag / onDeleteBar` 一律 `roRef` 短路 |
+| 快捷键 | Delete/Backspace、Ctrl+Z/Y 短路；视图类（F 适配、W/M 切换）保留 |
+| 草稿 | **只读时不写 `packforge.doc.v3`**，否则打开别人的方案会把你自己的草稿冲掉 |
+| 状态条 | 提示换成「只读查看 · 拖动旋转 · 滚轮缩放 · 右键平移 · 导出照常可用」 |
+
+出口两个：
+- **存到我的工程**：`structuredClone(doc)` → 退出只读 → `replaceDoc`，从此是自己的工程，照常编辑；
+- **×**：退出只读并回滚到本机草稿（`localStorage` 里那份），什么都没被污染。
+
+### 54.4 实测（CDP）
+| 项 | 结果 |
+| --- | --- |
+| 导出面板「只读链接（给客户看）」 | 复制出的链接 3146 字符，`#p=L1.…&v=1` |
+| 打开 | 顶部出现「只读 未命名项目 …」，io 组按钮只剩「导出」 |
+| 面板 | `.panel input` 计算样式 `pointer-events: none` |
+| 视口横向拖 140px | 文档不变（尺寸仍 `40.7×20.7×60.2`，只多了一条测量提示），拖壁手柄与阵列箭头不出现 |
+| 点「存到我的工程」 | 只读条消失，顶栏恢复 4 个按钮，可继续编辑 |
+
+- `vitest` +2 → **130 passed**（`shareHref` 带/不带 `v=1`、`readShare` 六种 hash 形态）。
+- `tsc` / `build` 绿；场景 `scripts/scenarios/s-readonly.mjs`，截图 `docs/shots/ui-v39-readonly.png`。

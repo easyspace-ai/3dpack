@@ -78,6 +78,7 @@ export class Viewport {
   private showDims = true;
   private wallAxis: 0 | 1 | 2 = 0;
   private showWalls = false;
+  private ro = false;
   private wallSign = 1;
   private wallStartSize = 0;
   private wallStartMouse = { x: 0, y: 0 };
@@ -361,6 +362,16 @@ export class Viewport {
   }
 
   // ───────────────────────── 数据同步 ─────────────────────────
+  /**
+   * 只读模式（别人发来的分享方案）：拖壁手柄和排布箭头全部收掉，
+   * 让"能不能改"一眼看得出来，而不是拖了没反应。
+   */
+  setReadOnly(v: boolean): void {
+    this.ro = v;
+    this.wallHandles.visible = v ? false : this.showWalls;
+    this.rebuildSelection();
+  }
+
   /** 显示/隐藏拖箱壁手柄 */
   setWallHandles(v: boolean): void {
     this.showWalls = v;
@@ -1328,6 +1339,10 @@ export class Viewport {
     const der = this.der;
     if (!der) return;
     this.gizmo.clear();
+    if (this.ro) {
+      this.gizmo.visible = false;
+      return;
+    }
     const pd = der.active;
     if (!pd || pd.pack.cells.length === 0 || !pd.pack.visible) {
       this.gizmo.visible = false;

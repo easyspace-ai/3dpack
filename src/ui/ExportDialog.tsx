@@ -6,6 +6,7 @@ export type ExportKind =
   | 'kit'
   | 'json'
   | 'link'
+  | 'linkro'
   | 'dxf'
   | 'bom'
   | 'quote'
@@ -73,6 +74,7 @@ export function ExportDialog(props: {
     },
     { k: 'json', title: '工程文件 .json', sub: '含全部参数，可再导入继续编辑' },
     { k: 'link', title: '分享链接（复制即发）', sub: '整个方案压进网址，微信/飞书发一条，对方打开就是这套方案' },
+    { k: 'linkro', title: '只读链接（给客户看）', sub: '对方打开是查看模式：能转能看能导出，改不动你的尺寸和料单' },
     { k: 'dxf', title: '展开图 .dxf', sub: '箱体折弯展开 + 电芯参考线，给钣金/激光' },
     { k: 'bom', title: 'BOM .csv', sub: '电芯 / 汇流排 / 结构件清单' },
     { k: 'quote', title: '报价单 .html', sub: '逐行填单价 → 成本 / 毛利 / 总价，A4 打印即 PDF 发客户' },

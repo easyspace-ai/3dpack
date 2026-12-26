@@ -70,18 +70,31 @@ export async function unpackShare(payload: string): Promise<string> {
   throw new Error('链接里的方案数据不完整');
 }
 
-/** 拼完整分享链接（去掉原有 hash 与末尾 ?） */
-export function shareHref(current: string, payload: string): string {
+/** 拼完整分享链接（去掉原有 hash 与末尾 ?）。view=true → 对方打开就是只读查看 */
+export function shareHref(current: string, payload: string, opts: { view?: boolean } = {}): string {
   const base = current.split('#')[0];
-  return `${base}#p=${payload}`;
+  return `${base}#p=${payload}${opts.view ? '&v=1' : ''}`;
 }
 
-/** 从 location.hash 里取方案片段 */
-export function readShareHash(hash: string): string | null {
+/** hash 解析结果：方案片段 + 是否只读查看 */
+export interface ShareRef {
+  payload: string;
+  view: boolean;
+}
+
+/** 解析 location.hash：`#p=<片段>[&v=1]` */
+export function readShare(hash: string): ShareRef | null {
   const h = hash.startsWith('#') ? hash.slice(1) : hash;
   if (!h.startsWith('p=')) return null;
-  const v = h.slice(2).trim();
-  return v.length > 0 ? v : null;
+  const [head, ...flags] = h.slice(2).split('&');
+  const payload = (head ?? '').trim();
+  if (!payload) return null;
+  return { payload, view: flags.some((f) => f.trim() === 'v=1') };
+}
+
+/** 从 location.hash 里取方案片段（兼容旧调用） */
+export function readShareHash(hash: string): string | null {
+  return readShare(hash)?.payload ?? null;
 }
 
 /** 复制到剪贴板（新版 API 不可用时退回 textarea + execCommand） */

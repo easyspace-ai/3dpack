@@ -1376,7 +1376,7 @@ describe('接线示意图', () => {
 });
 
 /* ───────── v3.4 方案分享链接 ───────── */
-import { fromB64Url, packShare, readShareHash, shareHref, shareTooLong, toB64Url, unpackShare } from '../../io/shareLink';
+import { fromB64Url, packShare, readShare, readShareHash, shareHref, shareTooLong, toB64Url, unpackShare } from '../../io/shareLink';
 
 describe('v3.4 方案分享链接', () => {
   it('base64url 往返保留二进制', () => {
@@ -1698,5 +1698,22 @@ describe('v3.8 报价单', () => {
     expect(sheet[0].amount).toBe(1200);
     expect(sheet[1].filled).toBe(false);
     expect(sheet[1].amount).toBe(0);
+  });
+});
+
+describe('v3.9 只读分享链接', () => {
+  it('只读链接带 v=1，普通链接不带', () => {
+    const a = shareHref('https://x.test/3dpack/?q=1#p=OLD', 'L1.abc', { view: true });
+    expect(a).toBe('https://x.test/3dpack/?q=1#p=L1.abc&v=1');
+    expect(shareHref('https://x.test/3dpack/', 'L1.abc')).toBe('https://x.test/3dpack/#p=L1.abc');
+  });
+
+  it('解析 hash：方案片段与只读标记分开取', () => {
+    expect(readShare('#p=L1.abc')).toEqual({ payload: 'L1.abc', view: false });
+    expect(readShare('#p=L1.abc&v=1')).toEqual({ payload: 'L1.abc', view: true });
+    expect(readShare('#p=L1.abc&v=0')).toEqual({ payload: 'L1.abc', view: false });
+    expect(readShare('#p=')).toBeNull();
+    expect(readShare('')).toBeNull();
+    expect(readShare('#other=1')).toBeNull();
   });
 });

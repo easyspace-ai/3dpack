@@ -23,7 +23,7 @@ import { CommandPalette } from './CommandPalette';
 import type { Cmd } from './commands';
 import { buildInspection } from '../domain/inspect';
 import { download, downloadBlob, fromProject, toProject } from '../io/project';
-import { copyText, packShare, readShareHash, shareHref, shareTooLong, unpackShare } from '../io/shareLink';
+import { copyText, packShare, readShare, shareHref, shareTooLong, unpackShare } from '../io/shareLink';
 import { loadLibrary } from '../io/libStore';
 import { makeZip } from '../io/zip';
 import { barsToSvg } from '../io/svg';
@@ -90,6 +90,14 @@ export function App(): React.ReactElement {
   const [importOpen, setImportOpen] = React.useState(false);
   const [exportOpen, setExportOpen] = React.useState(false);
   const [quoteOpen, setQuoteOpen] = React.useState(false);
+  /** 只读查看（别人发来的分享方案）：锁编辑、锁草稿，别把别人的方案写成本机草稿 */
+  const [readOnly, setReadOnlyState] = React.useState(false);
+  const roRef = React.useRef(false);
+  const setReadOnly = React.useCallback((v: boolean) => {
+    roRef.current = v;
+    setReadOnlyState(v);
+    vpRef.current?.setReadOnly(v);
+  }, []);
   const viewRef = React.useRef<'iso' | 'front' | 'top' | 'bottom' | 'right'>('iso');
   const [savedAt, setSavedAt] = React.useState<number | null>(null);
   /** 从分享链接进来的方案（等用户点「打开」） */
@@ -117,14 +125,25 @@ export function App(): React.ReactElement {
 
   // 从分享链接进来：解出方案名，等用户确认再打开（不覆盖正在编辑的工程）
   React.useEffect(() => {
-    const p = readShareHash(window.location.hash);
-    if (!p) return;
+    const ref = readShare(window.location.hash);
+    if (!ref) return;
+    const p = ref.payload;
     let alive = true;
     void (async () => {
       try {
         const json = await unpackShare(p);
         const d = fromProject(json);
-        if (alive) setShared({ payload: p, name: d.name || '未命名项目' });
+        if (!alive) return;
+        if (ref.view) {
+          // 只读链接：直接摆出来看，不弹确认条（对方的意思就是"你看看"）
+          useStore.getState().replaceDoc(d);
+          setReadOnly(true);
+          say(`只读查看「${d.name || '未命名项目'}」· 想改就点右上「存到我的工程」`);
+          window.setTimeout(() => vpRef.current?.fitView(), 200);
+          window.setTimeout(() => vpRef.current?.fitView(), 600);
+          return;
+        }
+        setShared({ payload: p, name: d.name || '未命名项目' });
       } catch {
         if (alive) say('链接里的方案读不出来，可能要对方重发');
       }
@@ -147,6 +166,7 @@ export function App(): React.ReactElement {
     const vp = new Viewport(hostRef.current, {
       onSelect: (ids) => useStore.getState().select(ids),
       onMove: (ids, delta) => {
+        if (roRef.current) return;
         useStore.getState().commit((d) => {
           const set2 = new Set(ids);
           for (const p of d.packs) {
@@ -160,6 +180,7 @@ export function App(): React.ReactElement {
         }, '移动电芯');
       },
       onArray: (dir: GizmoDir, n) => {
+        if (roRef.current) return;
         const st = useStore.getState();
         if (dir === 'y+') {
           st.arrayUp(n);
@@ -169,13 +190,18 @@ export function App(): React.ReactElement {
           st.duplicateAlong(dir[0] as 'x' | 'z', n, dir[1] === '-' ? -1 : 1);
         }
       },
-      onArrayGrid: (cols, rows) => useStore.getState().resizeGrid(cols, rows),
+      onArrayGrid: (cols, rows) => {
+        if (roRef.current) return;
+        useStore.getState().resizeGrid(cols, rows);
+      },
       onBmsDrag: (phase, patch) => {
+        if (roRef.current) return;
         if (phase !== 'commit' || !patch) return;
         // 手拖过就退出自动贴壁，记住这次选的壁与偏移
         useStore.getState().setBms({ auto: false, panel: patch.panel, uv: patch.uv }, '拖动保护板');
       },
       onPanelDrag: (phase, patch) => {
+        if (roRef.current) return;
         if (!patch) return;
         if (phase === 'pending') {
           const st = useStore.getState();
@@ -202,6 +228,7 @@ export function App(): React.ReactElement {
         useStore.getState().setHint(s);
       },
       onPickPole: (ref) => {
+        if (roRef.current) return;
         const st = useStore.getState();
         if (!st.wireFrom) {
           st.setWireFrom(ref);
@@ -218,6 +245,7 @@ export function App(): React.ReactElement {
         st.setHint('已手动建立一条连接');
       },
       onWallDrag: (phase, patch) => {
+        if (roRef.current) return;
         const st = useStore.getState();
         if (phase === 'begin') st.beginEncDrag();
         else if (phase === 'preview') st.previewEnc(patch ?? {});
@@ -227,6 +255,7 @@ export function App(): React.ReactElement {
         useStore.getState().setHint(`测量距离 ${mm} mm`);
       },
       onDeleteBar: (barId) => {
+        if (roRef.current) return;
         useStore.getState().removeBar(barId);
         useStore.getState().setHint('已删除该连接片（可在面板恢复全部走线）');
       },
@@ -313,6 +342,7 @@ export function App(): React.ReactElement {
 
   // 自动保存
   React.useEffect(() => {
+    if (readOnly) return; // 只看别人的方案，不要覆盖本机草稿
     const id = window.setTimeout(() => {
       try {
         localStorage.setItem(DOC_KEY, toProject(doc));
@@ -321,7 +351,7 @@ export function App(): React.ReactElement {
       }
     }, 600);
     return () => window.clearTimeout(id);
-  }, [doc]);
+  }, [doc, readOnly]);
 
   // 快捷键
   React.useEffect(() => {
@@ -336,6 +366,7 @@ export function App(): React.ReactElement {
       }
       if (mod && ev.key.toLowerCase() === 'z') {
         ev.preventDefault();
+        if (roRef.current) return;
         if (ev.shiftKey) redo();
         else undo();
         return;
@@ -347,6 +378,7 @@ export function App(): React.ReactElement {
       }
       if (ev.key === 'Delete' || ev.key === 'Backspace') {
         ev.preventDefault();
+        if (roRef.current) return;
         deleteSelected();
         return;
       }
@@ -711,6 +743,7 @@ export function App(): React.ReactElement {
     else if (kind === 'wiring') onExportWiring();
     else if (kind === 'json') onSave();
     else if (kind === 'link') return onShare();
+    else if (kind === 'linkro') return onShare(true);
     else if (kind === 'dxf') onExportDxf();
     else if (kind === 'bom') onExportBom();
     else if (kind === 'step') onExportStep();
@@ -726,7 +759,7 @@ export function App(): React.ReactElement {
   };
 
   /** 分享链接：整套方案压进网址，复制一条就能发出去 */
-  const onShare = (): void => {
+  const onShare = (readOnlyLink = false): void => {
     void (async () => {
       try {
         const payload = await packShare(toProject(doc));
@@ -734,9 +767,14 @@ export function App(): React.ReactElement {
           say(`方案太大（${Math.round(payload.length / 1024)} KB），建议发 .packproj.json 或出车间包`);
           return;
         }
-        const href = shareHref(window.location.href, payload);
+        const href = shareHref(window.location.href, payload, { view: readOnlyLink });
         const ok = await copyText(href);
-        if (ok) say(`分享链接已复制 · ${Math.round(href.length / 1000)} KB 级，微信/飞书直接发`);
+        if (ok)
+          say(
+            readOnlyLink
+              ? '只读链接已复制 · 对方打开就是查看模式，改不动你的方案'
+              : `分享链接已复制 · ${Math.round(href.length / 1000)} KB 级，微信/飞书直接发`,
+          );
         else {
           setShareOut(href);
           say('复制被浏览器拦了，链接已摊在顶部，手动全选复制');
@@ -937,6 +975,7 @@ export function App(): React.ReactElement {
       { id: 'f-quote', group: '文件', title: '报价单（填单价 → 成本/毛利/总价）', kw: 'quote 报价 价格 成本 毛利 客户', run: onExportQuote },
       { id: 'f-json', group: '文件', title: '保存工程 .json 到本地', run: onSave },
       { id: 'f-proj', group: '文件', title: '工程库（本机多方案）', kw: '存档 切换 我的工程', run: () => setProjOpen(true) },
+      { id: 'f-linkro', group: '文件', title: '只读分享链接（给客户看，改不动）', kw: 'link 只读 客户 分享 view', run: () => onShare(true) },
       { id: 'c-insp', group: '检查', title: '体检（全部检查项）', kw: '自检 干涉 余量 压降', run: () => setInspOpen(true) },
     ];
   }, [undo, redo, deleteSelected, onExportKit, onExportWiring, onExportReport, onExportStep, onExportQuote, onSave, onShare]);
@@ -950,7 +989,7 @@ export function App(): React.ReactElement {
   ] as const;
 
   return (
-    <div className={`app${immersive ? ' immersive' : ''}`}>
+    <div className={`app${immersive ? ' immersive' : ''}${readOnly ? ' ro' : ''}`}>
       {shareOut ? (
         <div className="share-bar out" role="status">
           <b>分享链接</b>
@@ -988,6 +1027,7 @@ export function App(): React.ReactElement {
           <input
             className="title-inp"
             value={doc.name}
+            readOnly={readOnly}
             onChange={(e) => useStore.getState().rename(e.target.value)}
             spellCheck={false}
             title="点这里改工程名"
@@ -1249,6 +1289,43 @@ export function App(): React.ReactElement {
       </header>
 
       <main className={`stage${compact ? ' compact' : ''}${showPanel ? '' : ' no-panel'}${sheetFull ? ' sheet-full' : ''}`}>
+        {readOnly ? (
+        <div className="ro-bar" role="status">
+          <span className="ro-tag">只读</span>
+          <b className="ro-nm" title={doc.name}>{doc.name || '未命名项目'}</b>
+          <span className="ro-sub">别人发来的方案 · 能转能看能导出，改不动</span>
+          <span className="spacer" />
+          <button
+            type="button"
+            className="ro-copy"
+            onClick={() => {
+              const d = structuredClone(doc);
+              setReadOnly(false);
+              useStore.getState().replaceDoc(d);
+              window.history.replaceState(null, '', window.location.pathname + window.location.search);
+              say('已存成我自己的工程，可以随便改了');
+            }}
+          >存到我的工程</button>
+          <button
+            type="button"
+            className="ro-x"
+            title="退出只读，回到我自己的工程"
+            onClick={() => {
+              setReadOnly(false);
+              window.history.replaceState(null, '', window.location.pathname + window.location.search);
+              try {
+                const saved = localStorage.getItem(DOC_KEY);
+                if (saved) useStore.getState().replaceDoc(fromProject(saved));
+              } catch {
+                /* 草稿坏了就保持现状 */
+              }
+              say('已退出只读');
+            }}
+          >×</button>
+        </div>
+        ) : null}
+
+
         <div
           className="vp"
           ref={hostRef}
@@ -1425,7 +1502,9 @@ export function App(): React.ReactElement {
 
       <footer className="statusbar">
         <span className="dot" style={{ background: mode === 'wire' ? '#ffb057' : '#37e08a' }} />
-        <span className="st-hint">{hint || SHORTCUTS}</span>
+        <span className="st-hint">
+          {hint || (readOnly ? '只读查看 · 拖动旋转 · 滚轮缩放 · 右键平移 · 导出照常可用' : SHORTCUTS)}
+        </span>
         <span className="spacer" />
         {selection.length > 0 ? <span className="st-chip on">已选 {selection.length}</span> : null}
         {online ? null : <span className="st-chip off" title="已离线：页面与工程都在本机，照常编辑和导出">离线可用</span>}
