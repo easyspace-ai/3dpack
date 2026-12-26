@@ -18,6 +18,15 @@ window.addEventListener('unhandledrejection', (e) => {
   window.__errs?.push(`rejection: ${String(e.reason)}`);
 });
 
+/** PWA：生产环境注册离线缓存（dev 下不注册，免得缓存挡住热更新） */
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker
+      .register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL })
+      .catch(() => undefined);
+  });
+}
+
 const el = document.getElementById('root');
 if (el) {
   // 用 StrictMode 时 effect 会双跑，3D 视口会被创建两次；

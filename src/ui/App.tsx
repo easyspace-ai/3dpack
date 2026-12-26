@@ -30,6 +30,8 @@ export function App(): React.ReactElement {
   const refFileRef = React.useRef<HTMLInputElement | null>(null);
   const [refInfo, setRefInfo] = React.useState<{ name: string; scale: number; size: [number, number, number] } | null>(null);
   const [refPop, setRefPop] = React.useState(false);
+  /** 离线状态（PWA 缓存后仍可继续编辑） */
+  const [online, setOnline] = React.useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
   const [refViz, setRefViz] = React.useState<{ mode: 'shade' | 'wire' | 'hidden'; rot: number }>({ mode: 'shade', rot: 0 });
   const doc = useStore((s) => s.doc);
   const der = useDerived();
@@ -304,6 +306,17 @@ export function App(): React.ReactElement {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [undo, redo, deleteSelected]);
+
+  React.useEffect(() => {
+    const up = (): void => setOnline(true);
+    const down = (): void => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    return () => {
+      window.removeEventListener('online', up);
+      window.removeEventListener('offline', down);
+    };
+  }, []);
 
   const onExportDxf = (): void => {
     download(`${doc.name || 'pack'}-展开图.dxf`, flatsToDxf(der.flats, doc.name || 'PACKFORGE'), 'application/dxf');
@@ -993,6 +1006,7 @@ export function App(): React.ReactElement {
         <span className="st-hint">{hint || SHORTCUTS}</span>
         <span className="spacer" />
         {selection.length > 0 ? <span className="st-chip on">已选 {selection.length}</span> : null}
+        {online ? null : <span className="st-chip off" title="已离线：页面与工程都在本机，照常编辑和导出">离线可用</span>}
         <span className={der.collisions.length > 0 ? 'st-chip bad' : 'st-chip ok'}>
           {der.collisions.length > 0 ? `${der.collisions.length} 处干涉` : '无干涉'}
         </span>

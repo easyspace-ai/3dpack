@@ -229,6 +229,7 @@ button { cursor: pointer; }
 .ref-rm-ico { display: none; }
 
 /* 参考件对位弹层（fixed：顶栏 overflow hidden，不能挂在 chip 内定位） */
+.st-chip.off { color: #ffcf8a; border-color: rgba(255, 176, 87, 0.45); background: rgba(255, 176, 87, 0.12); }
 .ref-chip .ref-align.on { color: var(--t1); border-color: rgba(74, 158, 255, 0.6); background: rgba(74, 158, 255, 0.14); }
 .ref-pop {
   position: fixed; right: 12px; top: 46px; z-index: 70;

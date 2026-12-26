@@ -1733,3 +1733,28 @@ DXF 给钣金、纸样给裁剪、ZIP 给切片 —— 但对接客户 / 内部�
 - 入口：导出面板第 7 项「工程报告 .html」+ 数据页「工程报告」按钮。
 - 截图：`docs/shots/ui-v24-report.png`（794×1123 版面）、`ui-v24-export-panel.png`。
 - 坑：`.kv` 两列网格里长数值会把「外廓」标签挤成两行 → 标签 11px + 数值 `white-space: nowrap`，标签缩成「外廓」。
+
+## 40. v2.5：PWA（断网也能开，手机可加桌面）
+
+### 40.1 为什么要
+这工具的使用现场常常是车间 / 客户会议室：信号差、甚至没网。纯前端本来就不依赖后端，但**页面本身要能加载**——第一次打开靠网，之后就应该是"点了就开"。装到主屏后连地址栏都没有，体验接近原生 App。
+
+### 40.2 组成
+- `public/manifest.webmanifest`：`start_url/scope = ./`（跟着 base 走）、`display: standalone`、`theme_color #0e131a`、192/512 两档 PNG 图标 + maskable。
+- `public/icon.svg` 手绘（深底圆角 + 渐变电池箱 + 三格电芯），再用 headless Chrome 渲染成 `icon-512.png`，`sips` 缩 `icon-192.png`——不引入图形依赖。
+- `public/sw.js`：
+  - `install` 预缓存 `./`、`index.html`、manifest、两个图标；
+  - `fetch` 分两类：**导航请求 network-first**（拿新版本，失败回落缓存首页），**其它同源 GET cache-first + 后台更新**（stale-while-revalidate）；
+  - `activate` 清理旧 cache（`packforge-v1` 之外全删）+ `clients.claim()`。
+- `src/main.tsx`：只在 `import.meta.env.PROD` 注册（dev 下注册会把热更新挡住）；`scope` 用 `import.meta.env.BASE_URL`，所以 `/3dpack/` 子目录部署也正确。
+- 在断网时顶栏不用报警，底部状态条只加一枚「离线可用」chip（`online` 事件驱动）——数据本来就全在本机，不需要"功能受限"的吓人提示。
+
+### 40.3 实测（`python3 -m http.server` 跑 dist）
+| 检查 | 结果 |
+| --- | --- |
+| SW 注册数 | 1 |
+| 预缓存 | `packforge-v1`：首页 / index.html / manifest / 2 图标 / icon.svg |
+| manifest | `PackForge · 电池包结构设计`，3 个图标，standalone |
+| `Network.emulateNetworkConditions offline=true` 后 reload | 页面正常渲染，HUD `12S1P 38.4V 280Ah 10.75kWh`，`window.__errs` 为空 |
+- 截图：`docs/shots/ui-v25-pwa-offline.png`（断网状态条显示「离线可用」）。
+- 坑：manifest 里 maskable 图标一开始写成 `image/svg+xml` 却指向 png，改成 `image/png`；否则部分浏览器判定图标无效、不弹安装。
