@@ -28,6 +28,7 @@ import { uniqueName } from '../../io/projectStore';
 import { kitEntries, kitReadme, safeName, type KitInput } from '../../io/deliveryKit';
 import { buildInspection, inspectSummary } from '../inspect';
 import { matchCommands, moveIndex, type Cmd } from '../../ui/commands';
+import { wiringSvg } from '../../io/wiringSheet';
 
 function first(doc: ReturnType<typeof createDoc>) {
   const pack = activePack(doc);
@@ -1171,6 +1172,7 @@ describe('出车间包', () => {
     reportHtml: '<html>报告</html>',
     dxf: '0\nSECTION',
     printHtml: '<html>纸样</html>',
+    wiringSvg: '<svg/>',
     parts: [
       { name: '电池包 A-铜排 1', data: new Uint8Array([1, 2, 3]) },
       { name: '上盖板/件:2', data: new Uint8Array([4]) },
@@ -1191,6 +1193,7 @@ describe('出车间包', () => {
       '报告/工程报告.html',
       '图纸/展开图.dxf',
       '图纸/汇流排纸样.html',
+      '图纸/接线示意图.svg',
       '模型/stl/电池包 A-铜排 1.stl',
       '模型/stl/上盖板_件_2.stl',
       'BOM.csv',
@@ -1199,9 +1202,10 @@ describe('出车间包', () => {
     ]);
   });
 
-  it('没有汇流排时不放纸样', () => {
-    const names = kitEntries(base({ printHtml: null })).map((e) => e.name);
+  it('没有汇流排时不放纸样；没有电芯时不放接线图', () => {
+    const names = kitEntries(base({ printHtml: null, wiringSvg: null })).map((e) => e.name);
     expect(names.some((n) => n.includes('纸样'))).toBe(false);
+    expect(names.some((n) => n.includes('接线示意图'))).toBe(false);
   });
 
   it('重名零件自动加序号', () => {
@@ -1226,6 +1230,7 @@ describe('出车间包', () => {
     expect(txt).toContain('校验：1/2 项通过');
     expect(txt).toContain('× 容纳检查：越界');
     expect(txt).toContain('打印必须选「实际大小 / 100%」');
+    expect(txt).toContain('接线示意图.svg');
   });
 
   it('BOM.csv 带 UTF-8 BOM 头', () => {
@@ -1315,5 +1320,54 @@ describe('命令面板', () => {
     expect(moveIndex(2, 1, 3)).toBe(0);
     expect(moveIndex(0, -1, 3)).toBe(2);
     expect(moveIndex(5, 1, 0)).toBe(0);
+  });
+});
+
+describe('接线示意图', () => {
+  it('12 芯方案出图：编号齐全、有 B+/B−、自适应画布', () => {
+    const doc = createDoc();
+    const der = derive(doc);
+    const pd = der.active;
+    const svg = wiringSvg({
+      project: '测试包',
+      packName: '电池包 A',
+      pack: pd.pack,
+      type: pd.type,
+      bars: pd.bars,
+      barWidth: pd.pack.barW,
+      plusNo: pd.stats.plusNo,
+      minusNo: pd.stats.minusNo,
+      elecText: '12S1P · 38.4 V',
+      at: '2026/12/26 21:00',
+    });
+    expect(svg.startsWith('<?xml')).toBe(true);
+    expect(svg).toContain('viewBox="0 0');
+    expect(svg).toContain('width="100%"');
+    // 12 个编号都在
+    for (let i = 1; i <= 12; i += 1) expect(svg).toContain(`>${i}</text>`);
+    expect(svg).toContain('>B+</text>');
+    expect(svg).toContain('>B−</text>');
+    expect(svg).toContain('4×3');
+  });
+
+  it('没有电芯时抛错（调用方给提示，不产空白图）', () => {
+    const doc = createDoc();
+    doc.packs[0]!.cells = [];
+    const der = derive(doc);
+    const pd = der.active;
+    expect(() =>
+      wiringSvg({
+        project: 'x',
+        packName: 'y',
+        pack: pd.pack,
+        type: pd.type,
+        bars: [],
+        barWidth: 26,
+        plusNo: 0,
+        minusNo: 0,
+        elecText: '',
+        at: '',
+      }),
+    ).toThrow();
   });
 });

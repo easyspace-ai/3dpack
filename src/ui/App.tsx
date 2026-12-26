@@ -21,6 +21,7 @@ import { buildInspection } from '../domain/inspect';
 import { download, downloadBlob, fromProject, toProject } from '../io/project';
 import { makeZip } from '../io/zip';
 import { barsToSvg } from '../io/svg';
+import { wiringSvg } from '../io/wiringSheet';
 import { barsPrintSheet } from '../io/printSheet';
 import { pathLength } from '../geo/bar';
 import { buildDeliveryKit } from '../io/deliveryKit';
@@ -477,6 +478,40 @@ export function App(): React.ReactElement {
     });
   };
 
+  /** 接线示意图 SVG；没有电芯返回 null */
+  const wiringSvgOf = (): string | null => {
+    const pd = der.active;
+    if (pd.pack.cells.length === 0) return null;
+    return wiringSvg({
+      project: doc.name || '未命名项目',
+      packName: pd.pack.name || '电池包',
+      pack: pd.pack,
+      type: pd.type,
+      bars: pd.bars,
+      barWidth: pd.pack.barW,
+      plusNo: pd.stats.plusNo,
+      minusNo: pd.stats.minusNo,
+      elecText: `${pd.elec.series}S${pd.elec.parallel}P · ${Math.round(pd.elec.voltage * 10) / 10} V · ${Math.round(pd.elec.capacityAh * 10) / 10} Ah · ${pd.elec.cellCount} 颗`,
+      at: new Date().toLocaleString('zh-CN', { hour12: false }),
+    });
+  };
+
+  /** 接线示意图：俯视一张图，编号 + 极性 + 铜排走向，贴工位用 */
+  const onExportWiring = (): void => {
+    const pd = der.active;
+    if (pd.pack.cells.length === 0) {
+      say('还没有电芯');
+      return;
+    }
+    try {
+      const svg = wiringSvgOf()!;
+      download(`${doc.name || 'pack'}-接线示意图.svg`, svg, 'image/svg+xml');
+      say('接线示意图已导出（浏览器打开即可打印贴工位）');
+    } catch (e) {
+      say(`接线图生成失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
   const onExportReport = (): void => {
     download(`${doc.name || 'pack'}-工程报告.html`, reportHtmlOf(), 'text/html');
     say('工程报告已导出：浏览器打开 → 打印 → 另存为 PDF');
@@ -501,6 +536,7 @@ export function App(): React.ReactElement {
       reportHtml: reportHtmlOf(),
       dxf: flatsToDxf(der.flats, doc.name || 'PACKFORGE'),
       printHtml: printHtmlOf(),
+      wiringSvg: wiringSvgOf(),
       parts: parts.map((p) => ({ name: p.name, data: geomToStl(p.geom) })),
       bomCsv: bomToCsv(der.bom),
       projectJson: toProject(doc),
@@ -522,6 +558,7 @@ export function App(): React.ReactElement {
 
   const onExport = (kind: ExportKind): void => {
     if (kind === 'kit') onExportKit();
+    else if (kind === 'wiring') onExportWiring();
     else if (kind === 'json') onSave();
     else if (kind === 'dxf') onExportDxf();
     else if (kind === 'bom') onExportBom();
@@ -699,12 +736,13 @@ export function App(): React.ReactElement {
       { id: 'f-import', group: '文件', title: '导入（STEP / STL / GLB / 工程 JSON）', run: () => setImportOpen(true) },
       { id: 'f-export', group: '文件', title: '导出（面板）', run: () => setExportOpen(true) },
       { id: 'f-kit', group: '文件', title: '出车间包（报告+图纸+STL+BOM）', kw: 'zip 发货 车间', run: onExportKit },
+      { id: 'f-wiring', group: '文件', title: '接线示意图（编号+极性+铜排）', kw: 'svG 工位 装配', run: onExportWiring },
       { id: 'f-report', group: '文件', title: '工程报告（A4，打印即 PDF）', run: onExportReport },
       { id: 'f-json', group: '文件', title: '保存工程 .json 到本地', run: onSave },
       { id: 'f-proj', group: '文件', title: '工程库（本机多方案）', kw: '存档 切换 我的工程', run: () => setProjOpen(true) },
       { id: 'c-insp', group: '检查', title: '体检（全部检查项）', kw: '自检 干涉 余量 压降', run: () => setInspOpen(true) },
     ];
-  }, [undo, redo, deleteSelected, onExportKit, onExportReport, onSave]);
+  }, [undo, redo, deleteSelected, onExportKit, onExportWiring, onExportReport, onSave]);
 
   const viewBtns = [
     { k: 'iso', label: '等轴' },

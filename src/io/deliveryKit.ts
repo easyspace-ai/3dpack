@@ -26,6 +26,8 @@ export interface KitInput {
   dxf: string;
   /** 汇流排 1:1 纸样 HTML；没有汇流排时为 null */
   printHtml: string | null;
+  /** 接线示意图 SVG；没有电芯时为 null */
+  wiringSvg: string | null;
   /** 分件 STL（已按世界坐标摆好） */
   parts: { name: string; data: Uint8Array<ArrayBuffer> }[];
   /** BOM CSV（不含 BOM 头，函数内补） */
@@ -80,6 +82,9 @@ export function kitReadme(inp: KitInput): string {
     '报告/工程报告.html      A4 单页：配置、尺寸、余量、BOM、校验 + 装配图。',
     '                        浏览器打开 → Ctrl+P → 「另存为 PDF」即为成品。',
     '图纸/展开图.dxf         箱体折弯展开（R12 / mm，AutoCAD / CAXA 直接开），给钣金/激光。',
+    inp.wiringSvg
+      ? '图纸/接线示意图.svg    俯视一张：电芯编号 + 极性 + 铜排走向 + B+/B−，打印贴工位。'
+      : '',
     inp.printHtml
       ? '图纸/汇流排纸样.html   A4 分页 1:1 纸样，首页带 100mm 校验尺；'
       : '图纸/（无汇流排）      当前方案没有汇流排接线，未出纸样。',
@@ -104,6 +109,7 @@ export function kitEntries(inp: KitInput): ZipEntry[] {
   list.push({ name: '报告/工程报告.html', data: enc.encode(inp.reportHtml) });
   list.push({ name: '图纸/展开图.dxf', data: enc.encode(inp.dxf) });
   if (inp.printHtml) list.push({ name: '图纸/汇流排纸样.html', data: enc.encode(inp.printHtml) });
+  if (inp.wiringSvg) list.push({ name: '图纸/接线示意图.svg', data: enc.encode(inp.wiringSvg) });
   const used = new Set<string>();
   for (const p of inp.parts) {
     const base = safeName(p.name);
