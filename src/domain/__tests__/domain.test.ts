@@ -17,6 +17,7 @@ import { barsToSvg } from '../../io/svg';
 import { useStore } from '../../doc/store';
 import { HOLDER_DEFAULT, geomToStl, holderMesh, holderPlate, splitPlate } from '../holder';
 import { makeZip } from '../../io/zip';
+import { barsPrintSheet } from '../../io/printSheet';
 import { flatToDxf, flatsToDxf } from '../../io/dxf';
 import { fromProject, toProject } from '../../io/project';
 import { cellSig } from '../../geo/cellMesh';
@@ -1000,5 +1001,42 @@ describe('ZIP 中文文件名', () => {
     const cdOff = buf.length - 22 - 46 - new TextEncoder().encode('stl/电池包 A-铜排.stl').length;
     expect(dv.getUint32(cdOff, true)).toBe(0x02014b50);
     expect(dv.getUint16(cdOff + 8, true)).toBe(0x0800);
+  });
+});
+
+
+describe('汇流排 1:1 打印纸样', () => {
+  it('小图纸单页 1:1：A4 竖版、100mm 校验尺、件号表、SVG 按 mm 原值', () => {
+    const doc = createDoc();
+    const pd = derive(doc).packs[0]!;
+    const svg = barsToSvg(pd.bars, pd.pack.barW, '测试');
+    const html = barsPrintSheet(svg, {
+      project: '测试项目',
+      packName: '电池包 A',
+      barWidth: pd.pack.barW,
+      bars: pd.bars.map((b, i) => ({ index: i + 1, kind: b.kind, length: 100 + i })),
+    });
+    const m = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
+    const w = Number(m![1]);
+    const h = Number(m![2]);
+    expect(html).toContain('@page { size: A4 portrait');
+    expect(html).toContain('校验尺 = 100 mm');
+    expect(html).toContain('件号');
+    expect(html).toContain('总正引出');
+    // 真·1:1：SVG 宽高就是原值，不是缩放后的
+    expect(html).toContain(`width="${w}mm" height="${h}mm"`);
+  });
+
+  it('大图纸切块而不是缩放：页数 = 行 × 列，每页仍是 1:1 原值', () => {
+    const huge = `<svg xmlns="http://www.w3.org/2000/svg" width="400mm" height="900mm" viewBox="0 0 400 900"><rect width="400" height="900" fill="#fff"/></svg>`;
+    const html = barsPrintSheet(huge, { project: 'p', packName: 'k', barWidth: 26, bars: [] });
+    // 200mm 有效宽 → 2 列；271mm 有效高 → 4 行
+    expect(html).toContain('8 页（4 行 × 2 列）');
+    expect(html).toContain('width="400mm" height="900mm"');
+    expect(html).not.toContain('不是 1:1');
+    const pages = html.match(/class="page"/g) ?? [];
+    expect(pages.length).toBe(8);
+    // 第二列那页应左移 200mm
+    expect(html).toContain('left:-200.00mm');
   });
 });

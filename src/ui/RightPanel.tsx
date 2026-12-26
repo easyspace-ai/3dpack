@@ -10,6 +10,8 @@ import { PART_KINDS, PART_SPECS } from '../domain/parts';
 import { bomToCsv } from '../domain/bom';
 import { BUS_MATERIALS, checkLoad, compareThickness } from '../domain/eleccheck';
 import { barsToSvg } from '../io/svg';
+import { barsPrintSheet } from '../io/printSheet';
+import { pathLength } from '../geo/bar';
 import { pitch, termSizeOf } from '../domain/layout';
 import { download, downloadBlob } from '../io/project';
 import { HOLDER_DEFAULT, geomToStl, holderMesh, holderPlate, splitPlate } from '../domain/holder';
@@ -344,6 +346,33 @@ export function RightPanel(props: {
           <Button kind="ghost" onClick={() => st.setView({ showBars: !doc.view.showBars })}>
             {doc.view.showBars ? '隐藏铜排' : '显示铜排'}
           </Button>
+        </div>
+        <div className="btn-row">
+          <Button
+            kind="ghost"
+            disabled={pd.bars.length === 0}
+            title="按 1:1 毫米出汇流排图纸，浏览器里打印选 100% 即为实物大小"
+            onClick={() => {
+              download(`${doc.name || 'pack'}-busbar-1to1.svg`, barsToSvg(pd.bars, pd.pack.barW, `${doc.name || 'Pack'} 汇流排 1:1`), 'image/svg+xml');
+              props.onToast('汇流排 SVG 已导出（1:1 mm）');
+            }}
+          >导出汇流排 SVG 1:1</Button>
+          <Button
+            kind="ghost"
+            disabled={pd.bars.length === 0}
+            title="生成 A4 纸样页：带 100mm 校验尺，浏览器打印选 100% 即实物大小"
+            onClick={() => {
+              const svg = barsToSvg(pd.bars, pd.pack.barW, `${doc.name || 'Pack'} 汇流排 1:1`, { labels: false });
+              const html = barsPrintSheet(svg, {
+                project: doc.name || '未命名项目',
+                packName: pd.pack.name || '电池包',
+                barWidth: pd.pack.barW,
+                bars: pd.bars.map((b, i) => ({ index: i + 1, kind: b.kind, length: pathLength(b.pts) })),
+              });
+              download(`${doc.name || 'pack'}-汇流排纸样.html`, html, 'text/html;charset=utf-8');
+              props.onToast('纸样已下载，用浏览器打开后 Ctrl+P 选 100% 打印');
+            }}
+          >1:1 打印纸样</Button>
         </div>
         <p className="tip">接线模式下：点第一颗的端子 → 点第二颗的端子即建成一条；点已有铜排则删除。Esc 退出。</p>
       </Section>
@@ -746,17 +775,6 @@ export function RightPanel(props: {
         <div className="btn-row">
           <Button kind="primary" onClick={props.onPreview}>展开图预览</Button>
           <Button onClick={props.onExportDxf}>导出 DXF</Button>
-        </div>
-        <div className="btn-row">
-          <Button
-            kind="ghost"
-            disabled={pd.bars.length === 0}
-            title="按 1:1 毫米出汇流排图纸，浏览器里打印选 100% 即为实物大小"
-            onClick={() => {
-              download(`${doc.name || 'pack'}-busbar-1to1.svg`, barsToSvg(pd.bars, pd.pack.barW, `${doc.name || 'Pack'} 汇流排 1:1`), 'image/svg+xml');
-              props.onToast('汇流排 SVG 已导出（1:1 mm）');
-            }}
-          >导出汇流排 SVG 1:1</Button>
         </div>
         <div className="kv-title">3D 打印支架（STL · 毫米）</div>
         <div className="grid2">

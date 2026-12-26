@@ -5,7 +5,13 @@ import type { BarPath } from '../doc/types';
  * 口径：把每根铜排按宽度描成粗折线，投影到 XZ 平面（俯视），
  * 并标出 B+ / B− 引出端与段号，便于对照实物裁剪、折弯。
  */
-export function barsToSvg(bars: BarPath[], barWidth: number, title = '汇流排展开 1:1'): string {
+export function barsToSvg(
+  bars: BarPath[],
+  barWidth: number,
+  title = '汇流排展开 1:1',
+  opts: { labels?: boolean } = {},
+): string {
+  const labels = opts.labels ?? true;
   if (bars.length === 0) throw new Error('没有汇流排可导出');
   let minX = Infinity;
   let maxX = -Infinity;
@@ -46,10 +52,10 @@ export function barsToSvg(bars: BarPath[], barWidth: number, title = '汇流排�
 <svg xmlns="http://www.w3.org/2000/svg" width="${w.toFixed(2)}mm" height="${h.toFixed(2)}mm" viewBox="0 0 ${w.toFixed(2)} ${h.toFixed(2)}">
   <title>${title}</title>
   <rect x="0" y="0" width="${w.toFixed(2)}" height="${h.toFixed(2)}" fill="#ffffff"/>
-  <text x="6" y="12" font-size="7" fill="#111">${title}（1:1，单位 mm，铜排宽 ${barWidth}）</text>
+  ${labels ? `<text x="6" y="12" font-size="7" fill="#111">${title}（1:1，单位 mm，铜排宽 ${barWidth}）</text>` : ''}
   <g>
 ${paths}
   </g>
-  <text x="6" y="${(h - 6).toFixed(2)}" font-size="5" fill="#8a93a0">红 = 总正引出 · 蓝 = 总负引出 · 金 = 串并联段；打印请用 100% 缩放</text>
+  ${labels ? `<text x="6" y="${(h - 6).toFixed(2)}" font-size="5" fill="#8a93a0">红 = 总正引出 · 蓝 = 总负引出 · 金 = 串并联段；打印请用 100% 缩放</text>` : ''}
 </svg>`;
 }
