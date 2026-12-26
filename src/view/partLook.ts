@@ -41,46 +41,170 @@ function canvasTex(key: string, w: number, h: number, draw: (g: CanvasRenderingC
   return tex;
 }
 
-/** 仪表屏：黑底 + 绿色数码，字就是当前工程的电压/容量/串并 */
-function screenTex(ctx: PartLookCtx): THREE.Texture {
-  const key = `scr|${ctx.volts}|${ctx.ah}|${ctx.sp}`;
-  return canvasTex(key, 512, 256, (g) => {
+/**
+ * 仪表盘整张前脸（v4.8）：银边 + 黑面板 + 数码屏 + 三颗蓝色功能键全画在一张贴图里。
+ *
+ * 以前这些是叠在一起的几何体，屏平面在 z=4.8、黑面板前表面在 z=4.9，
+ * 三颗键的顶面又正好压在同一高度——零点几毫米的共面，屏幕上就会来回闪。
+ * 现在前面只有「一块贴图的盒子」，没有任何两层共面，闪的问题从根上没了；
+ * 顺带把银边、螺丝、型号字都画进去，比一摞 box 更像真表。
+ *
+ * glow=true 时只画会发光的部分（屏幕内容），给 emissiveMap 用，
+ * 这样银边和面板不会跟着泛白。
+ */
+function displayFaceTex(ctx: PartLookCtx, glow = false): THREE.Texture {
+  const key = `dfc|${glow ? 'g' : 'c'}|${ctx.volts}|${ctx.ah}|${ctx.sp}`;
+  // 512×270 ≈ 110:58，和 PART_SPECS.display 的宽高比对齐，贴上去不变形
+  return canvasTex(key, 512, 270, (g) => {
+    const rr = (x: number, y: number, w2: number, h2: number, rad: number): void => {
+      g.beginPath();
+      g.moveTo(x + rad, y);
+      g.arcTo(x + w2, y, x + w2, y + h2, rad);
+      g.arcTo(x + w2, y + h2, x, y + h2, rad);
+      g.arcTo(x, y + h2, x, y, rad);
+      g.arcTo(x, y, x + w2, y, rad);
+      g.closePath();
+    };
+    g.fillStyle = glow ? '#000000' : '#000000';
+    g.fillRect(0, 0, 512, 270);
+
+    if (!glow) {
+      // 外圈铝边：上亮下暗，做出一点倒角
+      const grd = g.createLinearGradient(0, 0, 0, 270);
+      grd.addColorStop(0, '#c4ccd6');
+      grd.addColorStop(0.45, '#9aa5b2');
+      grd.addColorStop(1, '#7d8794');
+      g.fillStyle = grd;
+      rr(0, 0, 512, 270, 12);
+      g.fill();
+      // 内凹的黑面板
+      g.fillStyle = '#171c22';
+      rr(7, 7, 498, 256, 8);
+      g.fill();
+      // 四角螺丝
+      for (const [sx, sy] of [[16, 16], [496, 16], [16, 254], [496, 254]]) {
+        g.fillStyle = '#6e7885';
+        g.beginPath();
+        g.arc(sx, sy, 4.2, 0, Math.PI * 2);
+        g.fill();
+        g.strokeStyle = '#2b323a';
+        g.lineWidth = 1.4;
+        g.beginPath();
+        g.moveTo(sx - 3, sy);
+        g.lineTo(sx + 3, sy);
+        g.stroke();
+      }
+    }
+
+    // ── 屏幕区（两版都画，glow 版只留这块亮） ──
+    const SX = 26;
+    const SY = 24;
+    const SW = 460;
+    const SH = 168;
+    if (!glow) {
+      // 屏四周的深色内阴影，让屏"陷"进去
+      g.fillStyle = '#0c1014';
+      rr(SX - 3, SY - 3, SW + 6, SH + 6, 7);
+      g.fill();
+    }
     g.fillStyle = '#0a0e12';
-    g.fillRect(0, 0, 512, 256);
-    // 屏内细网格，像点阵屏
+    rr(SX, SY, SW, SH, 5);
+    g.fill();
+    // 点阵网格
     g.strokeStyle = 'rgba(80,255,170,0.07)';
     g.lineWidth = 1;
-    for (let x = 0; x < 512; x += 16) {
+    for (let x = SX + 15; x < SX + SW; x += 15) {
       g.beginPath();
-      g.moveTo(x, 0);
-      g.lineTo(x, 256);
+      g.moveTo(x, SY);
+      g.lineTo(x, SY + SH);
       g.stroke();
     }
-    for (let y = 0; y < 256; y += 16) {
+    for (let y = SY + 14; y < SY + SH; y += 14) {
       g.beginPath();
-      g.moveTo(0, y);
-      g.lineTo(512, y);
+      g.moveTo(SX, y);
+      g.lineTo(SX + SW, y);
       g.stroke();
     }
-    g.fillStyle = '#6effc2';
-    g.font = 'bold 30px ui-monospace, Menlo, monospace';
-    g.fillText(ctx.sp, 26, 46);
-    g.textAlign = 'right';
-    g.font = 'bold 26px ui-monospace, Menlo, monospace';
-    g.fillText(`${ctx.ah.toFixed(0)}Ah`, 486, 46);
+    // 版面：左上串并、右上容量、中间大电压、底部分隔线 + 型号
+    g.textBaseline = 'alphabetic';
     g.textAlign = 'left';
-    g.font = 'bold 96px ui-monospace, Menlo, monospace';
+    g.fillStyle = '#6effc2';
+    g.font = 'bold 24px ui-monospace, Menlo, monospace';
+    g.fillText(ctx.sp, SX + 16, SY + 30);
+    g.textAlign = 'right';
+    g.fillText(`${ctx.ah.toFixed(0)}Ah`, SX + SW - 16, SY + 30);
+    g.textAlign = 'left';
+    // 电压按「整数 + 窄小数点 + 一位小数」分段画：等宽字体里小数点占满一格，
+    // 直接 fillText('38.4') 会出现「38 . 4」那样的大缝
     const big = ctx.volts.toFixed(1);
-    g.fillText(big, 26, 168);
-    g.font = 'bold 34px ui-monospace, Menlo, monospace';
-    g.fillText('V', 30 + g.measureText(big).width, 166);
+    const dotAt = big.indexOf('.');
+    const intPart = dotAt >= 0 ? big.slice(0, dotAt) : big;
+    const decPart = dotAt >= 0 ? big.slice(dotAt + 1) : '';
+    const bigY = SY + 116;
+    g.fillStyle = '#6effc2';
+    g.font = 'bold 78px ui-monospace, Menlo, monospace';
+    g.fillText(intPart, SX + 16, bigY);
+    const intW = g.measureText(intPart).width;
+    // 小数点单独画一个圆点：等宽字体的小数点位置偏低又占满一格，直接排版会看成「38 4」
+    const dotCx = SX + 16 + intW + 14;
+    g.beginPath();
+    g.arc(dotCx, bigY - 24, 7.5, 0, Math.PI * 2);
+    g.fill();
+    const decX = dotCx + 17;
+    g.fillText(decPart, decX, bigY);
+    const valW = decX + g.measureText(decPart).width - (SX + 16);
+    g.font = 'bold 30px ui-monospace, Menlo, monospace';
+    g.fillText('V', SX + 16 + valW + 7, bigY - 2);
     g.fillStyle = '#2f8f68';
-    g.fillRect(26, 196, 460, 3);
+    g.fillRect(SX + 16, SY + 132, SW - 32, 2.5);
     g.fillStyle = '#4bd39a';
-    g.font = 'bold 20px ui-monospace, Menlo, monospace';
-    g.fillText('PACKFORGE · BMS', 26, 232);
+    g.font = 'bold 17px ui-monospace, Menlo, monospace';
+    g.fillText('PACKFORGE · BMS', SX + 16, SY + 154);
+
+    if (!glow) {
+      // 玻璃反光：一道很淡的斜带压在屏上，越靠上越亮。
+      // 不加这层屏是"纯发光贴纸"，加上才有真实屏的玻璃面。
+      g.save();
+      g.beginPath();
+      g.rect(SX, SY, SW, SH);
+      g.clip();
+      const rg = g.createLinearGradient(SX, SY, SX + SW * 0.55, SY + SH);
+      rg.addColorStop(0, 'rgba(210,240,255,0.16)');
+      rg.addColorStop(0.42, 'rgba(210,240,255,0.05)');
+      rg.addColorStop(1, 'rgba(210,240,255,0)');
+      g.fillStyle = rg;
+      g.beginPath();
+      g.moveTo(SX - 40, SY + 96);
+      g.lineTo(SX + SW * 0.62, SY - 20);
+      g.lineTo(SX + SW * 0.86, SY - 20);
+      g.lineTo(SX - 40, SY + 132);
+      g.closePath();
+      g.fill();
+      g.restore();
+      // 屏下三颗蓝色功能键：画，不再用凸出来的圆柱（圆柱顶面和面板共面才闪）
+      for (const cx of [150, 256, 362]) {
+        g.fillStyle = '#2c6fd6';
+        g.beginPath();
+        g.arc(cx, 228, 12, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = '#5b9bf0';
+        g.beginPath();
+        g.arc(cx, 224, 9, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = 'rgba(10,14,18,0.55)';
+        g.font = 'bold 11px ui-monospace, Menlo, monospace';
+        g.textAlign = 'center';
+        g.fillText(cx === 256 ? 'ESC' : cx === 150 ? '◀' : '▶', cx, 232);
+      }
+      g.textAlign = 'right';
+      g.fillStyle = '#78828f';
+      g.font = 'bold 13px ui-monospace, Menlo, monospace';
+      g.fillText('LiFePO4 · 12S', 498, 232);
+      g.textAlign = 'left';
+    }
   });
 }
+
 
 /** 警示贴：黄黑斜条 + 白底黑字 */
 function warnTex(): THREE.Texture {
@@ -140,32 +264,38 @@ function add(g: THREE.Group, geo: THREE.BufferGeometry, material: THREE.Material
 
 export function buildPartLook(p: Part, ctx: PartLookCtx): THREE.Group {
   const g = new THREE.Group();
-  const w = Math.max(6, p.size[0]);
-  const h = Math.max(6, p.size[1]);
+  // 装配间隙（v4.8）：孔是按元器件尺寸一比一挖的，件又按同尺寸造，
+  // 侧壁和孔壁就是零间隙的共面——实心外壳写深度后两者每帧抢同一撮像素，
+  // 表现为元器件边缘「一闪一闪」。造件时单边收 0.4mm，肉眼几乎看不出，
+  // 但足以把两层深度分开。（加工上本来也要留这个缝，否则件装不进去。）
+  const FIT = 0.8;
+  const w = Math.max(6, p.size[0] - FIT);
+  const h = Math.max(6, p.size[1] - FIT);
   const d = Math.max(1, p.depth);
   const r = Math.min(w, h) / 2;
 
   switch (p.kind) {
     case 'display': {
-      const body = mat('#20262e', 0.5, 0.42);
-      const frame = mat('#2b3239', 0.55, 0.35);
-      const bezel = mat('#15191e', 0.3, 0.6);
-      add(g, box(w * 0.98, h * 0.94, d + 2), body, 0, 0, -d / 2 + 1);
-      add(g, box(w, h, 3.4), mat('#aeb8c4', 0.9, 0.22), 0, 0, 1.7);
-      add(g, box(w - 2, h - 2, 3.2), frame, 0, 0, 2.2);
-      add(g, box(w - 5, h - 5, 1.6), bezel, 0, 0, 4.1);
-      const tex = screenTex(ctx);
-      const sm = new THREE.MeshStandardMaterial({
-        color: 0xffffff, map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 1.3,
-        metalness: 0, roughness: 0.35,
+      // 机身：从前脸往后收，和后盖之间留一点缝，避免两块面贴合闪
+      const bodyMat = mat('#20262e', 0.45, 0.45);
+      const dBody = Math.max(4, d - 3);
+      add(g, box(w * 0.97, h * 0.93, dBody), bodyMat, 0, 0, -1.2 - dBody / 2);
+      const faceTex = displayFaceTex(ctx);
+      const faceMat = new THREE.MeshStandardMaterial({
+        map: faceTex,
+        emissive: 0xffffff,
+        emissiveMap: displayFaceTex(ctx, true),
+        emissiveIntensity: 0.62,
+        metalness: 0.24,
+        roughness: 0.44,
       });
-      const sw = w - 13;
-      const sh = (sw * 256) / 512;
-      add(g, new THREE.PlaneGeometry(sw, Math.min(sh, h - 12)), sm, 0, 0.6, 4.8);
-      // 屏下三颗蓝色功能键
-      const key = mat('#2f7fe0', 0.2, 0.5);
-      const ky = -h / 2 + 4.2;
-      for (const dx of [-w * 0.16, 0, w * 0.16]) add(g, disc(2.1, 1.4, 16), key, dx, ky, 4.2);
+      const sideMat = mat('#8e98a4', 0.7, 0.3);
+      // 前脸是一块 3.2mm 的压铸面：前面用整张贴图，四边用铝灰，前面之外不贴图
+      const faceGeo = box(w, h, 3.2);
+      const faceMesh = new THREE.Mesh(faceGeo, [sideMat, sideMat, sideMat, sideMat, faceMat, sideMat]);
+      faceMesh.position.set(0, 0, 0.4);
+      g.add(faceMesh);
+      // 屏前一层 1mm 的"保护膜"省略：多一层就会和贴图面共面，闪起来比不透光更难看
       break;
     }
     case 'switch': {

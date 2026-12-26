@@ -80,6 +80,8 @@ export class Viewport {
   private wallHandles = new THREE.Group();
   private dimGroup = new THREE.Group();
   private showDims = true;
+  /** 近景（相机贴着部件看）时自动收起内腔标注，避免标签压在仪表盘上 */
+  private dimNearHidden = false;
   private wallAxis: 0 | 1 | 2 = 0;
   private showWalls = false;
   private ro = false;
@@ -389,7 +391,41 @@ export class Viewport {
   /** 显示/隐藏尺寸标注 */
   setDims(v: boolean): void {
     this.showDims = v;
-    this.dimGroup.visible = v && !this.shellSolid;
+    this.applyDims();
+  }
+
+  /** 尺寸标注唯一出口：开关 / 实心外观 / 近景 三个条件任一不满足就不显示 */
+  private applyDims(): void {
+    this.dimGroup.visible = this.showDims && !this.shellSolid && !this.dimNearHidden;
+  }
+
+  /**
+   * 相机离观察目标进入 340mm 以内就算「贴近看细节」，此时内腔标注会直接压在
+   * 仪表盘 / 元器件上（正交近景尤其明显），先收起来；拉远自动恢复。
+   */
+  private updateDimFade(): void {
+    const near = this.camera.position.distanceTo(this.controls.target) < 340;
+    if (near !== this.dimNearHidden) {
+      this.dimNearHidden = near;
+      this.applyDims();
+    }
+    this.applyEditAids();
+  }
+
+  /**
+   * 编辑辅助层（阵列箭头 / 角点 / 走线标记 / 保护板与拖壁手柄）全部 depthTest:false，
+   * 一律画在所有东西最上层。贴近看仪表盘这类细节时，它们会直接盖在屏上——
+   * 实测就是屏上的黄块和青点。近景一律让开，拉远自动回来；
+   * 开孔框（cutHandles）不动，因为贴近看多半就是在调孔位。
+   */
+  private applyEditAids(): void {
+    const on = !this.dimNearHidden && !this.ro;
+    this.gizmo.visible = on;
+    this.wireMark.visible = on;
+    this.cornerHandles.visible = on;
+    this.cornerBox.visible = on;
+    this.bmsHandles.visible = on;
+    this.wallHandles.visible = on && this.showWalls && !this.shellSolid;
   }
 
   /**
@@ -425,7 +461,7 @@ export class Viewport {
     this.measureGroup.visible = !solid;
     this.wallHandles.visible = solid ? false : this.showWalls && !this.ro;
     // 内腔尺寸标注在外观模式下会压住钣金，一并收掉
-    this.dimGroup.visible = this.showDims && !solid;
+    this.applyDims();
   }
 
   setDoc(doc: Doc, der: Derived): void {
@@ -988,7 +1024,7 @@ export class Viewport {
     label(`内宽 W ${round(W)}`, new THREE.Vector3(0, yBase, wz - off * 0.35));
     label(`内深 D ${round(D)}`, new THREE.Vector3(dx + off * 0.5, yBase, 0));
     label(`内高 H ${round(H)}`, new THREE.Vector3(hx, H / 2, hz));
-    this.dimGroup.visible = this.showDims && !this.shellSolid;
+    this.applyDims();
   }
 
   private rebuildSite(): void {
@@ -3035,6 +3071,7 @@ export class Viewport {
       }
     }
     this.controls.update();
+    this.updateDimFade();
     this.drawAxis();
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
