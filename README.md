@@ -4,6 +4,7 @@
 
 - **在线试用**：<https://easyspace-ai.github.io/3dpack/>
 - **源码**：<https://github.com/easyspace-ai/3dpack>
+- 功能对照看 `docs/05-1比1对齐清单（v3.5）.md`（视频 37 项 + 视频外 21 项增量），实现细节看 `docs/04`
 - 想试 STEP 参考件导入：`samples/cube.stp`、`samples/rounded-cube.step` 可直接下载（仓库 `public/samples/` 里也有）
 - 也可以直接把自己的 STEP / STL / GLB / OBJ 拖进「导入」窗口
 
