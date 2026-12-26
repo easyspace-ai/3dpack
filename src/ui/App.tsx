@@ -8,6 +8,10 @@ import { PreviewDialog } from './PreviewDialog';
 import { TypeDialog } from './TypeDialog';
 import { NumPanel } from './NumPanel';
 import { ImportDialog } from './ImportDialog';
+import { nearestPanel, outlineOf, ringToCutout, trisToPanelUV } from '../domain/silhouette';
+import { PANEL_LABEL } from '../domain/enclosure';
+import { cutoutOverflow } from '../domain/parts';
+import { newId } from '../domain/layout';
 import { ExportDialog, type ExportKind } from './ExportDialog';
 import { NewDocDialog } from './NewDocDialog';
 import { QuoteDialog } from './QuoteDialog';
@@ -35,6 +39,7 @@ import { pathLength } from '../geo/bar';
 import { buildDeliveryKit } from '../io/deliveryKit';
 import { partsToStep } from '../io/stepWrite';
 import { geomToStl } from '../domain/holder';
+import type { PanelKey } from '../doc/types';
 
 const SHORTCUTS = 'Ctrl+K 搜动作 · 拖箭头阵列 · 拖角点拉伸 · 滚轮缩放 · 右键平移 · Del 删除 · Ctrl+Z 撤销 · W 接线';
 
@@ -49,6 +54,11 @@ export function App(): React.ReactElement {
   const refFileRef = React.useRef<HTMLInputElement | null>(null);
   const [refInfo, setRefInfo] = React.useState<{ name: string; scale: number; size: [number, number, number] } | null>(null);
   const [refPop, setRefPop] = React.useState(false);
+  /** v4.3 参考件投影开孔：开孔面（auto = 取离工件最近的一面）+ 轮廓余量 */
+  const [refFace, setRefFace] = React.useState<'auto' | PanelKey>('auto');
+  const [refGrow, setRefGrow] = React.useState(1);
+  /** 参考件平移量 mm（原点 = 箱体底面中心），用于把工件挪到要开孔的那面墙前 */
+  const [refPos, setRefPos] = React.useState<[number, number, number]>([0, 0, 0]);
   /** 离线状态（PWA 缓存后仍可继续编辑） */
   const [online, setOnline] = React.useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
   const [refViz, setRefViz] = React.useState<{ mode: 'shade' | 'wire' | 'hidden'; rot: number }>({ mode: 'shade', rot: 0 });
@@ -114,6 +124,124 @@ export function App(): React.ReactElement {
     setToast(s);
     window.setTimeout(() => setToast((cur) => (cur === s ? '' : cur)), 2400);
   }, []);
+
+  /** v4.3 按导入工件在箱壁上的投影开孔：凹形也贴合，余量可调，重开即替换 */
+  const refCut = (): void => {
+    const vp = vpRef.current;
+    if (!vp || !refInfo) return;
+    const tris = vp.sampleReferenceTriangles(120000);
+    if (tris.length === 0) {
+      say('参考件还没挂上，先导入或等一下再试');
+      return;
+    }
+    const enc = doc.enclosure;
+    const panel: PanelKey = refFace === 'auto' ? nearestPanel(tris, enc) : refFace;
+    const rings = outlineOf(trisToPanelUV(tris, panel, enc.h), { cell: 2, grow: refGrow, tol: 1 });
+    if (rings.length === 0) {
+      say(`工件没落在${PANEL_LABEL[panel]}上，把「开孔面」改一下再试`);
+      return;
+    }
+    const cut = ringToCutout(rings[0]);
+    const short = refInfo.name.replace(/\.[a-z0-9]+$/i, '');
+    useStore.getState().commit((d) => {
+      // 同一个工件只留最新一版孔：改完位置重开不会堆一串旧孔
+      d.enclosure.cutouts = d.enclosure.cutouts.filter((x) => x.src !== 'ref');
+      d.enclosure.cutouts.push({
+        id: newId('cut'),
+        panel,
+        kind: 'poly',
+        w: cut.w,
+        h: cut.h,
+        r: 0,
+        poly: cut.poly,
+        uv: cut.uv,
+        label: `工件开孔·${short}`,
+        src: 'ref',
+      });
+    }, '按工件投影开孔');
+    // 实体件贴在壁外会挡住刚开的孔，自动切线框方便查看（可手动切回）
+    vp.setReferenceViz({ mode: 'wire' });
+    setRefViz((v) => ({ ...v, mode: 'wire' }));
+    vp.setView(panel);
+    const over = cutoutOverflow(enc, {
+      id: 'tmp', panel, kind: 'poly', w: cut.w, h: cut.h, r: 0, poly: cut.poly, uv: cut.uv, label: '',
+    });
+    say(
+      over > 0
+        ? `${PANEL_LABEL[panel]}已开孔 ${cut.w}×${cut.h} mm，但超出壁面 ${over.toFixed(0)} mm（工件比这个面大，先缩放或换面）`
+        : `${PANEL_LABEL[panel]}已开孔 ${cut.w}×${cut.h} mm · ${cut.poly.length} 个顶点 · 余量 ${refGrow} mm`,
+    );
+  };
+
+  /** 清除所有由工件投影生成的开孔 */
+  const clearRefCut = (): void => {
+    const n = doc.enclosure.cutouts.filter((x) => x.src === 'ref').length;
+    if (n === 0) {
+      say('当前没有工件开孔');
+      return;
+    }
+    useStore.getState().commit((d) => {
+      d.enclosure.cutouts = d.enclosure.cutouts.filter((x) => x.src !== 'ref');
+    }, '清除工件开孔');
+    say(`已清除 ${n} 个工件开孔`);
+  };
+
+  /** v4.3 把工件挪到选定面上：投影中心对准面中心，再贴到该面外侧 */
+  const refStick = (): void => {
+    const vp = vpRef.current;
+    if (!vp || !refInfo) return;
+    const tris = vp.sampleReferenceTriangles(120000);
+    if (tris.length === 0) {
+      say('参考件还没挂上，先导入或等一下再试');
+      return;
+    }
+    const enc = doc.enclosure;
+    const panel: PanelKey = refFace === 'auto' ? nearestPanel(tris, enc) : refFace;
+    const p2 = trisToPanelUV(tris, panel, enc.h);
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const [a, b, c] of tris) {
+      for (const q of [a, b, c]) {
+        x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]);
+        y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]);
+        z0 = Math.min(z0, q[2]); z1 = Math.max(z1, q[2]);
+      }
+    }
+    for (const tri of p2) {
+      for (const q of tri) {
+        u0 = Math.min(u0, q[0]); u1 = Math.max(u1, q[0]);
+        v0 = Math.min(v0, q[1]); v1 = Math.max(v1, q[1]);
+      }
+    }
+    const AX: Record<PanelKey, { u: [number, number, number]; v: [number, number, number] }> = {
+      front: { u: [1, 0, 0], v: [0, 1, 0] },
+      back: { u: [-1, 0, 0], v: [0, 1, 0] },
+      right: { u: [0, 0, 1], v: [0, 1, 0] },
+      left: { u: [0, 0, -1], v: [0, 1, 0] },
+      top: { u: [1, 0, 0], v: [0, 0, 1] },
+      bottom: { u: [1, 0, 0], v: [0, 0, 1] },
+    };
+    const ax = AX[panel];
+    const cu = (u0 + u1) / 2;
+    const cv = (v0 + v1) / 2;
+    const p3 = [...vp.getReferencePos()] as [number, number, number];
+    for (let i = 0; i < 3; i += 1) p3[i] += ax.u[i]! * -cu + ax.v[i]! * -cv;
+    // 贴到面外侧，留 0.6mm 避免与壁面共面闪烁
+    const g = 0.6;
+    const w2 = enc.w / 2;
+    const d2 = enc.d / 2;
+    // front 面在 z=+d/2（正视朝观察者），back 在 -d/2
+    if (panel === 'front') p3[2] += d2 + g - z0;
+    else if (panel === 'back') p3[2] += -d2 - g - z1;
+    else if (panel === 'right') p3[0] += w2 + g - x0;
+    else if (panel === 'left') p3[0] += -w2 - g - x1;
+    else if (panel === 'top') p3[1] += enc.h + g - y0;
+    else p3[1] += -g - y1;
+    vp.setReferencePos(p3);
+    vp.setView(panel); // 贴完直接切到该面正视图，开孔看得见
+    setRefPos(p3.map((v) => Math.round(v * 10) / 10) as [number, number, number]);
+    say(`工件已贴到${PANEL_LABEL[panel]}外侧并居中`);
+  };
 
   /** 把本机存过的自定义型号并进当前工程（换工程后型号不丢） */
   const mergeMyLibrary = React.useCallback(() => {
@@ -1194,6 +1322,64 @@ export function App(): React.ReactElement {
                           }}
                         >按{l} {tgt.toFixed(0)}</button>
                       ))}
+                    </div>
+                  </div>
+                  <div className="rp-row">
+                    <span className="rp-k">定位</span>
+                    <div className="rp-pos">
+                      {(['X', 'Y', 'Z'] as const).map((l, i) => (
+                        <label key={l} className="cut-num">
+                          {l}
+                          <input
+                            className="mini-inp"
+                            type="number"
+                            step={1}
+                            value={refPos[i]}
+                            onChange={(e) => {
+                              const p3 = [...refPos] as [number, number, number];
+                              p3[i] = Number(e.target.value) || 0;
+                              setRefPos(p3);
+                              vpRef.current?.setReferencePos(p3);
+                            }}
+                          />
+                        </label>
+                      ))}
+                      <button
+                        type="button"
+                        className="mini"
+                        title="平移归零"
+                        onClick={() => { setRefPos([0, 0, 0]); vpRef.current?.setReferencePos([0, 0, 0]); }}
+                      >归零</button>
+                    </div>
+                  </div>
+                  <div className="rp-row">
+                    <span className="rp-k">开孔</span>
+                    <div className="rp-cut">
+                      <select
+                        className="mini-inp"
+                        title="在哪个面上开孔"
+                        value={refFace}
+                        onChange={(e) => setRefFace(e.target.value as 'auto' | PanelKey)}
+                      >
+                        <option value="auto">自动（最近面）</option>
+                        {(Object.keys(PANEL_LABEL) as PanelKey[]).map((k) => (
+                          <option key={k} value={k}>{PANEL_LABEL[k]}</option>
+                        ))}
+                      </select>
+                      <label className="cut-num" title="轮廓向外让出的量，抵消网格量化并留装配间隙">
+                        余量
+                        <input
+                          className="mini-inp"
+                          type="number"
+                          step={0.5}
+                          min={0}
+                          value={refGrow}
+                          onChange={(e) => setRefGrow(Math.max(0, Number(e.target.value) || 0))}
+                        />
+                      </label>
+                      <button type="button" className="mini" title="把工件挪到所选面上、投影居中并贴在外侧，然后开孔" onClick={refStick}>贴面</button>
+                      <button type="button" className="mini wide" title="按工件贴在这面上的轮廓开一个多边形孔" onClick={refCut}>按投影开孔</button>
+                      <button type="button" className="mini" title="删除由工件生成的开孔" onClick={clearRefCut}>清除</button>
                     </div>
                   </div>
                   <div className="rp-note">

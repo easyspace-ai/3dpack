@@ -67,6 +67,8 @@ export interface Cutout {
   panel: PanelKey;
   /** 由元器件联动生成时，记录来源（只读，随元器件删除） */
   partId?: string;
+  /** 由导入工件投影生成（v4.3）：改工件后可一键重开，不会被当成手画孔 */
+  src?: 'ref';
   /** rect 矩形 / rrect 圆角矩形 / circle 圆孔 / poly 自定义多边形 */
   kind: 'rect' | 'rrect' | 'circle' | 'poly';
   w: number;

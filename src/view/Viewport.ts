@@ -89,7 +89,7 @@ export class Viewport {
   private refGroup = new THREE.Group();
   private refBase = new THREE.Group();
   /** 参考件对位状态（显示模式 / Y 轴旋转 / 等比缩放 / 原始尺寸） */
-  private refViz = { mode: 'shade' as 'shade' | 'wire' | 'hidden', rot: 0, scale: 1 };
+  private refViz = { mode: 'shade' as 'shade' | 'wire' | 'hidden', rot: 0, scale: 1, pos: [0, 0, 0] as [number, number, number] };
   private refSize: [number, number, number] | null = null;
   private refMatShade: THREE.Material | null = null;
   /** 线框模式做成"X 光"：穿透显示，用来核对内部排布是否对得上参考件 */
@@ -1603,17 +1603,21 @@ export class Viewport {
   loadReferenceObject(obj: THREE.Object3D, name: string): { name: string; size: [number, number, number] } {
     // 统一换成半透明灰，便于与设计体对比（保留原有网格细节）
     const ghost = new THREE.MeshStandardMaterial({
-      color: 0x9fb4cc,
+      color: 0xa8c4dd,
       metalness: 0.1,
       roughness: 0.85,
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.42,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+    const edge = new THREE.LineBasicMaterial({ color: 0x8ad8ff, transparent: true, opacity: 0.9 });
     obj.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.isMesh) m.material = ghost;
+      if (!m.isMesh) return;
+      m.material = ghost;
+      // 给工件描边：半透明灰面前后叠在箱壁上，光靠面几乎看不出轮廓
+      if (m.geometry) m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 24), edge));
     });
     this.clearReference();
     const box = new THREE.Box3().setFromObject(obj);
@@ -1625,7 +1629,7 @@ export class Viewport {
     this.refBase.add(obj);
     this.refMatShade = ghost;
     this.refSize = [size.x, size.y, size.z];
-    this.refViz = { mode: 'shade', rot: 0, scale: 1 };
+    this.refViz = { mode: 'shade', rot: 0, scale: 1, pos: [0, 0, 0] };
     this.refBase.scale.setScalar(1);
     this.refBase.rotation.set(0, 0, 0);
     this.refBase.position.set(0, 0, 0);
@@ -1634,8 +1638,9 @@ export class Viewport {
   }
 
   /** 参考件对位：显示模式 / 90° 步进旋转 / 等比缩放 */
-  setReferenceViz(p: Partial<{ mode: 'shade' | 'wire' | 'hidden'; rot: number; scale: number }>): void {
+  setReferenceViz(p: Partial<{ mode: 'shade' | 'wire' | 'hidden'; rot: number; scale: number; pos: [number, number, number] }>): void {
     if (p.mode) this.refViz.mode = p.mode;
+    if (p.pos) this.refViz.pos = [p.pos[0], p.pos[1], p.pos[2]];
     if (typeof p.rot === 'number') this.refViz.rot = ((Math.round(p.rot / 90) * 90) % 360 + 360) % 360;
     if (typeof p.scale === 'number') this.refViz.scale = Math.max(0.001, p.scale);
     const mat = this.refViz.mode === 'wire' ? this.refMatWire : this.refMatShade;
@@ -1647,7 +1652,60 @@ export class Viewport {
     }
     this.refBase.rotation.y = (this.refViz.rot * Math.PI) / 180;
     this.refBase.scale.setScalar(this.refViz.scale);
+    this.refBase.position.set(this.refViz.pos[0], this.refViz.pos[1], this.refViz.pos[2]);
     this.refBase.visible = this.refViz.mode !== 'hidden';
+  }
+
+  /** 参考件当前平移量（mm） */
+  getReferencePos(): [number, number, number] {
+    return [this.refViz.pos[0], this.refViz.pos[1], this.refViz.pos[2]];
+  }
+
+  /** 把参考件整体平移到 (x,y,z)，单位 mm，原点 = 箱体底面中心 */
+  setReferencePos(p: [number, number, number]): void {
+    this.setReferenceViz({ pos: p });
+  }
+
+  /**
+   * 参考件的世界坐标三角面（已含旋转 / 缩放 / 平移），供投影开孔用。
+   * 用面而不是点：只投顶点会把大平面投成空心轮廓。
+   */
+  sampleReferenceTriangles(max = 120000): [[number, number, number], [number, number, number], [number, number, number]][] {
+    type Tri = [[number, number, number], [number, number, number], [number, number, number]];
+    const out: Tri[] = [];
+    if (!this.refSize) return out;
+    const meshes: THREE.Mesh[] = [];
+    let total = 0;
+    this.refBase.updateMatrixWorld(true);
+    this.refBase.traverse((o) => {
+      const m = o as THREE.Mesh;
+      const pos = m.isMesh ? (m.geometry?.attributes.position as THREE.BufferAttribute | undefined) : undefined;
+      if (m.isMesh && pos) {
+        meshes.push(m);
+        total += (m.geometry.index ? m.geometry.index.count : pos.count) / 3;
+      }
+    });
+    if (total === 0) return out;
+    const a = new THREE.Vector3();
+    const b = new THREE.Vector3();
+    const c = new THREE.Vector3();
+    for (const m of meshes) {
+      const pos = m.geometry.attributes.position as THREE.BufferAttribute;
+      const idx = m.geometry.index;
+      const count = idx ? idx.count : pos.count;
+      // 三角太多时抽稀（轮廓不需要每一片）
+      const stride = Math.max(1, Math.ceil(count / 3 / Math.max(1000, max)));
+      for (let t = 0; t < Math.floor(count / 3); t += stride) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3;
+        const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        a.fromBufferAttribute(pos, i0).applyMatrix4(m.matrixWorld);
+        b.fromBufferAttribute(pos, i1).applyMatrix4(m.matrixWorld);
+        c.fromBufferAttribute(pos, i2).applyMatrix4(m.matrixWorld);
+        out.push([[a.x, a.y, a.z], [b.x, b.y, b.z], [c.x, c.y, c.z]]);
+      }
+    }
+    return out;
   }
 
   /** 参考件旋转后的当前尺寸（mm），无参考件返回 null */

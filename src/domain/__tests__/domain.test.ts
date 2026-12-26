@@ -29,6 +29,7 @@ import { buildReport, worstClearance, type ReportMeta } from '../../io/report';
 import { bestGrid } from '../layoutFit';
 import { plansForEnergy, plansInSpace } from '../fitPlan';
 import { familySpecs } from '../templates';
+import { fromPanelUV, nearestPanel, outlineOf, ringToCutout, toPanelUV } from '../silhouette';
 import { SAFETY_LIMITS, judgeCable, judgeDensity, judgeHeadroom, judgeInsul, judgeLeadGap, judgeSample, judgeWall } from '../safety';
 import { uniqueName } from '../../io/projectStore';
 import { kitEntries, kitReadme, safeName, type KitInput } from '../../io/deliveryKit';
@@ -1857,5 +1858,110 @@ describe('v4.2 合规检查组', () => {
   it('总正总负引出间距 <30mm 提醒扳手短接', () => {
     expect(judgeLeadGap(120).level).toBe('ok');
     expect(judgeLeadGap(12).level).toBe('warn');
+  });
+});
+
+describe('v4.3 工件投影开孔·进展开图', () => {
+  const enc = createDoc().enclosure;
+  it('ref 孔按多边形顶点进展开图 holes（DXF 同一份数据）', () => {
+    const poly = polyPreset('L', { w: 80, h: 60 } as never);
+    const cut = {
+      id: 'r1', panel: 'front' as const, kind: 'poly' as const, w: 80, h: 60, r: 0,
+      uv: [0, 0] as [number, number], label: '工件开孔·门板', src: 'ref' as const, poly,
+    };
+    enc.cutouts = [cut] as never;
+    const flat = unfoldParts(enc, effectiveCutouts(enc))[0];
+    // 多边形孔按真实顶点进展开图（DXF 读同一份 holes）
+    expect(flat.holes.some((h) => h.length === poly.length)).toBe(true);
+    expect(cutoutOverflow(enc, cut as never)).toBe(0);
+  });
+});
+
+describe('v4.3 工件投影开孔', () => {
+  /** 造一个贴在某平面上的方板：宽 w 高 h，中心 (cu,cv)，两个三角填实 */
+  const plate = (cu: number, cv: number, w: number, h: number): [[number, number], [number, number], [number, number]][] => {
+    const u0 = cu - w / 2;
+    const u1 = cu + w / 2;
+    const v0 = cv - h / 2;
+    const v1 = cv + h / 2;
+    return [
+      [[u0, v0], [u1, v0], [u1, v1]],
+      [[u0, v0], [u1, v1], [u0, v1]],
+    ];
+  };
+
+  it('方板投影出方孔：面积对得上、顶点不多', () => {
+    const rings = outlineOf(plate(0, 0, 100, 60), { cell: 2, grow: 0, tol: 1 });
+    expect(rings.length).toBe(1);
+    const r = rings[0]!;
+    // 栅格 2mm 对齐 + 边界占格，面积允许 ±12%（多出来的正好当装配间隙）
+    expect(r.area).toBeGreaterThan(100 * 60 * 0.88);
+    expect(r.area).toBeLessThan(100 * 60 * 1.12);
+    expect(r.pts.length).toBeLessThan(12);
+  });
+
+  it('只投 4 个角点也不会投成空心环（必须填面）', () => {
+    const one = outlineOf(plate(0, 0, 400, 400), { cell: 4, grow: 0, tol: 1 });
+    expect(one.length).toBe(1);
+    expect(one[0]!.area).toBeGreaterThan(400 * 400 * 0.9);
+  });
+
+  it('L 形工件是凹轮廓：面积明显小于包围盒', () => {
+    const tris = [...plate(-30, -20, 60, 40), ...plate(-40, 20, 20, 40)];
+    const rings = outlineOf(tris, { cell: 2, grow: 0, tol: 1 });
+    const r = rings[0]!;
+    const box = (r.box.u1 - r.box.u0) * (r.box.v1 - r.box.v0);
+    expect(r.area).toBeLessThan(box * 0.9);
+    expect(r.area).toBeGreaterThan(box * 0.45);
+  });
+
+  it('余量把轮廓往外放', () => {
+    const a = outlineOf(plate(0, 0, 80, 80), { cell: 2, grow: 0, tol: 1 })[0]!;
+    const b = outlineOf(plate(0, 0, 80, 80), { cell: 2, grow: 3, tol: 1 })[0]!;
+    expect(b.area).toBeGreaterThan(a.area);
+    expect(b.box.u1 - b.box.u0).toBeGreaterThan(a.box.u1 - a.box.u0);
+  });
+
+  it('空输入返回空，不炸', () => {
+    expect(outlineOf([], {})).toEqual([]);
+  });
+
+  it('面板 uv 换算与反算自洽（六面都试一遍）', () => {
+    const enc = { w: 600, h: 400, d: 500 };
+    const panels = ['front', 'back', 'left', 'right', 'top', 'bottom'] as const;
+    for (const pn of panels) {
+      const uv: [number, number] = [37, -21];
+      // uv → 世界 → uv 应该回到原值
+      const back = toPanelUV(fromPanelUV(uv, pn, enc), pn, enc.h);
+      expect(back[0]).toBeCloseTo(uv[0], 6);
+      expect(back[1]).toBeCloseTo(uv[1], 6);
+    }
+  });
+
+  it('自动选面：贴在正前方的工件选 front，贴在顶上的选 top', () => {
+    const enc = { w: 600, h: 400, d: 500 };
+    const frontTri: [[number, number, number], [number, number, number], [number, number, number]] = [
+      [-50, 100, 250],
+      [50, 100, 250],
+      [0, 180, 250],
+    ];
+    expect(nearestPanel([frontTri], enc)).toBe('front');
+    const topTri: [[number, number, number], [number, number, number], [number, number, number]] = [
+      [-50, 400, -50],
+      [50, 400, -50],
+      [0, 400, 50],
+    ];
+    expect(nearestPanel([topTri], enc)).toBe('top');
+  });
+
+  it('ringToCutout：孔心取包围盒中心，poly 是相对孔心的坐标', () => {
+    const r = outlineOf(plate(20, -10, 100, 60), { cell: 2, grow: 0, tol: 1 })[0]!;
+    const c = ringToCutout(r);
+    // 栅格取整会带来 ≤1 格(2mm) 的偏移
+    expect(Math.abs(c.uv[0] - 20)).toBeLessThanOrEqual(2);
+    expect(Math.abs(c.uv[1] + 10)).toBeLessThanOrEqual(2);
+    expect(Math.max(...c.poly.map((p) => Math.abs(p[0])))).toBeLessThan(c.w / 2 + 3);
+    expect(c.w).toBeGreaterThan(95);
+    expect(c.h).toBeGreaterThan(55);
   });
 });
