@@ -7,6 +7,9 @@ import { RightPanel } from './RightPanel';
 import { PreviewDialog } from './PreviewDialog';
 import { TypeDialog } from './TypeDialog';
 import { NumPanel } from './NumPanel';
+import { ImportDialog } from './ImportDialog';
+import { ExportDialog } from './ExportDialog';
+import { bomToCsv } from '../domain/bom';
 import { flatsToDxf } from '../io/dxf';
 import { download, fromProject, toProject } from '../io/project';
 
@@ -43,6 +46,8 @@ export function App(): React.ReactElement {
   const lastHint = React.useRef('');
   const [keysOpen, setKeysOpen] = React.useState(false);
   const [more, setMore] = React.useState(false);
+  const [importOpen, setImportOpen] = React.useState(false);
+  const [exportOpen, setExportOpen] = React.useState(false);
   const viewRef = React.useRef<'iso' | 'front' | 'top' | 'right'>('iso');
   const [savedAt, setSavedAt] = React.useState<number | null>(null);
 
@@ -131,6 +136,10 @@ export function App(): React.ReactElement {
       if (saved) {
         const loaded = fromProject(saved);
         useStore.setState({ doc: loaded, rev: st.rev + 1 });
+        // 恢复发生在 subscribe 之前，必须手动同步一次视口，否则画布会停在默认文档
+        vp.setDoc(loaded, derive(loaded));
+        vp.setExplode(loaded.view.explode);
+        window.setTimeout(() => vp.fitView(), 120);
         say('已恢复上次编辑');
       }
     } catch {
@@ -233,6 +242,17 @@ export function App(): React.ReactElement {
   const onExportDxf = (): void => {
     download(`${doc.name || 'pack'}-展开图.dxf`, flatsToDxf(der.flats, doc.name || 'PACKFORGE'), 'application/dxf');
     say('DXF 已导出（R12 / mm）');
+  };
+
+  const onExportBom = (): void => {
+    download(`${doc.name || 'pack'}-BOM.csv`, `\ufeff${bomToCsv(der.bom)}`, 'text/csv');
+    say('BOM 已导出');
+  };
+
+  const onExport = (kind: 'json' | 'dxf' | 'bom' | 'stl' | 'glb'): void => {
+    if (kind === 'json') onSave();
+    else if (kind === 'dxf') onExportDxf();
+    else if (kind === 'bom') onExportBom();
   };
 
   const onSave = (): void => {
@@ -405,8 +425,9 @@ export function App(): React.ReactElement {
         </div>
         <div className="tb-group">
           <button type="button" className="tb" title="截图当前视图" onClick={onShot}>截图</button>
-          <button type="button" className="tb" title="打开本地工程（.json）" onClick={() => fileRef.current?.click()}>打开</button>
-          <button type="button" className="tb" title="保存工程到本地" onClick={onSave}>保存</button>
+          <button type="button" className="tb" title="导入 STEP / STL / GLB / 工程 JSON" onClick={() => setImportOpen(true)}>导入</button>
+          <button type="button" className="tb" title="保存工程到本地（.json）" onClick={onSave}>保存</button>
+          <button type="button" className="tb" title="导出工程 / 展开图 / BOM / 模型" onClick={() => setExportOpen(true)}>导出</button>
           <button type="button" className="tb narrow-hide" title="新建（清空当前编辑）" onClick={() => { if (window.confirm('新建将清空当前编辑，确定？')) useStore.getState().loadDemo(); }}>新建</button>
         </div>
         <div className="tb-group">
@@ -452,6 +473,13 @@ export function App(): React.ReactElement {
                   refFileRef.current?.click();
                 }}
               >导入参考件</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMore(false);
+                  setExportOpen(true);
+                }}
+              >导出…</button>
             </div>
           ) : null}
         </div>
@@ -560,7 +588,13 @@ export function App(): React.ReactElement {
         <span className="st-sep" />
         <span><b>{der.elec.cellCount}</b> 节</span>
         <span className="st-sep" />
-        <span>{cm(der.size.x)}×{cm(der.size.y)}×{cm(der.size.z)} cm</span>
+        {der.elec.cellCount > 0 ? (
+          <span>{cm(der.size.x)}×{cm(der.size.y)}×{cm(der.size.z)} cm</span>
+        ) : (
+          <span title="电芯包为空，显示箱体内腔">
+            内腔 {cm(doc.enclosure.w - doc.enclosure.wall * 2)}×{cm(doc.enclosure.h - doc.enclosure.wall * 2)}×{cm(doc.enclosure.d - doc.enclosure.wall * 2)} cm
+          </span>
+        )}
         <span className="st-sep" />
         <span><b>{der.elec.energyKwh}</b> kWh</span>
       </footer>
@@ -574,6 +608,29 @@ export function App(): React.ReactElement {
         />
       ) : null}
       {typeDlg ? <TypeDialog onClose={() => setTypeDlg(false)} onToast={say} /> : null}
+      {importOpen ? (
+        <ImportDialog
+          onClose={() => setImportOpen(false)}
+          onToast={say}
+          onOpenProject={onOpenFile}
+          onObject={(obj, name) => {
+            const r = vpRef.current?.loadReferenceObject(obj, name) ?? null;
+            if (r) setRefInfo({ name: r.name, scale: 1, size: r.size });
+            return r;
+          }}
+          onApplied={() => {
+            window.setTimeout(() => vpRef.current?.fitView(), 120);
+          }}
+        />
+      ) : null}
+      {exportOpen ? (
+        <ExportDialog
+          vp={vpRef.current}
+          onClose={() => setExportOpen(false)}
+          onToast={say}
+          onExport={onExport}
+        />
+      ) : null}
     </div>
   );
 }

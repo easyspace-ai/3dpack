@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Doc, Pack, PanelKey, PoleRef, Vec3 } from '../doc/types';
 import type { Derived, PackDerived } from '../doc/derive';
 import { createMaterials, C, type Mats } from '../geo/materials';
@@ -1176,6 +1177,11 @@ export class Viewport {
       return null;
     }
     if (!obj) return null;
+    return this.loadReferenceObject(obj, file.name);
+  }
+
+  /** 外部已解析好的模型直接挂成参考件（导入向导用） */
+  loadReferenceObject(obj: THREE.Object3D, name: string): { name: string; size: [number, number, number] } {
     // 统一换成半透明灰，便于与设计体对比（保留原有网格细节）
     const ghost = new THREE.MeshStandardMaterial({
       color: 0x9fb4cc,
@@ -1200,7 +1206,58 @@ export class Viewport {
     this.refBase.add(obj);
     this.refBase.scale.setScalar(1);
     this.refBase.position.set(0, 0, 0);
-    return { name: file.name, size: [size.x, size.y, size.z] };
+    return { name, size: [Math.round(size.x * 10) / 10, Math.round(size.y * 10) / 10, Math.round(size.z * 10) / 10] };
+  }
+
+  /** 把电芯包 + 箱体合并成一个几何，导出 STL / GLB 给外部 CAD 用 */
+  private flattenForExport(): THREE.BufferGeometry | null {
+    const parts: THREE.BufferGeometry[] = [];
+    const push = (g: THREE.BufferGeometry, m: THREE.Matrix4): void => {
+      const c = g.clone().applyMatrix4(m);
+      if (!c.getAttribute('normal')) c.computeVertexNormals();
+      parts.push(c.index ? c.toNonIndexed() : c);
+    };
+    const walk = (o: THREE.Object3D): void => {
+      if (!o.visible) return;
+      const im = o as unknown as { isInstancedMesh?: boolean; count?: number; getMatrixAt?: (i: number, m: THREE.Matrix4) => void };
+      if (im.isInstancedMesh && im.count != null && im.getMatrixAt) {
+        const local = new THREE.Matrix4();
+        for (let i = 0; i < im.count; i++) {
+          im.getMatrixAt(i, local);
+          push((o as unknown as THREE.Mesh).geometry, new THREE.Matrix4().multiplyMatrices(o.matrixWorld, local));
+        }
+      } else if ((o as THREE.Mesh).isMesh) {
+        push((o as THREE.Mesh).geometry, o.matrixWorld);
+      }
+      for (const c of o.children) walk(c);
+    };
+    this.packRoot.updateMatrixWorld(true);
+    this.shellGroup.updateMatrixWorld(true);
+    walk(this.packRoot);
+    walk(this.shellGroup);
+    if (parts.length === 0) return null;
+    const cleaned = parts.map((g) => {
+      const out = new THREE.BufferGeometry();
+      out.setAttribute('position', g.getAttribute('position')!);
+      const n = g.getAttribute('normal');
+      if (n) out.setAttribute('normal', n);
+      return out;
+    });
+    return mergeGeometries(cleaned, false);
+  }
+
+  async exportMesh(kind: 'stl' | 'glb'): Promise<Blob | null> {
+    const geo = this.flattenForExport();
+    if (!geo) return null;
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x9fb4cc, metalness: 0.2, roughness: 0.75 }));
+    if (kind === 'stl') {
+      const { STLExporter } = await import('three/examples/jsm/exporters/STLExporter.js');
+      const data = new STLExporter().parse(mesh, { binary: true }) as unknown as ArrayBuffer;
+      return new Blob([data], { type: 'model/stl' });
+    }
+    const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
+    const glb = (await new GLTFExporter().parseAsync(mesh, { binary: true })) as ArrayBuffer;
+    return new Blob([glb], { type: 'model/gltf-binary' });
   }
 
   setReferenceScale(k: number): void {

@@ -3,3 +3,9 @@ dist/
 .DS_Store
 *.log
 .vite/
+
+# 用户导入样件（勿提交）
+*.step
+*.stp
+!public/samples/*.stp
+!public/samples/*.step
