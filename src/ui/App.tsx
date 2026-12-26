@@ -456,16 +456,16 @@ export function App(): React.ReactElement {
               {v.label}
             </button>
           ))}
-          <button type="button" className="tb" title="缩放到适合（F）" onClick={() => vpRef.current?.fitView()}>适配</button>
+          <button type="button" className="tb fit" title="缩放到适合（F）" onClick={() => vpRef.current?.fitView()}>适配</button>
         </div>
-        <div className="tb-group plain">
+        <div className="tb-group plain undo-group">
           <button type="button" className="ti" title="撤销（Ctrl+Z）" disabled={past === 0} onClick={undo}>↶</button>
           <button type="button" className="ti" title="重做（Ctrl+Shift+Z）" disabled={future === 0} onClick={redo}>↷</button>
         </div>
         <div className="tb-group">
           <button
             type="button"
-            className={wallBox ? 'tb on' : 'tb'}
+            className={`tb mid-hide${wallBox ? ' on' : ''}`}
             title="拖绿色手柄直接改箱体内腔尺寸"
             onClick={() => {
               const v = !wallBox;
@@ -476,7 +476,7 @@ export function App(): React.ReactElement {
           >箱体</button>
           <button
             type="button"
-            className={dims ? 'tb on' : 'tb'}
+            className={`tb mid-hide${dims ? ' on' : ''}`}
             title="显示箱体三向尺寸标注"
             onClick={() => {
               const v = !dims;
@@ -501,7 +501,7 @@ export function App(): React.ReactElement {
             {mode === 'measure' ? '测量中' : '测量'}
           </button>
         </div>
-        <div className="tb-group">
+        <div className="tb-group io-group">
           <button type="button" className="tb" title="导入 STEP / STL / GLB / 工程 JSON" onClick={() => setImportOpen(true)}>导入</button>
           <button type="button" className="tb" title="保存工程到本地（.json）" onClick={onSave}>保存</button>
           <button type="button" className="tb acc" title="导出工程 / 展开图 / BOM / 模型" onClick={() => setExportOpen(true)}>导出</button>
@@ -509,7 +509,7 @@ export function App(): React.ReactElement {
         <div className="tb-group">
           <button type="button" className="tb narrow-hide" title="导入 STEP / STL / GLB 参考件" onClick={() => refFileRef.current?.click()}>参考件</button>
           {refInfo ? (
-            <span className="ref-chip">
+            <span className="ref-chip" title={refInfo.name}>
               <em title={refInfo.name}>{refInfo.name}</em>
               <input
                 type="number"
@@ -523,7 +523,11 @@ export function App(): React.ReactElement {
                 }}
               />
               <i>×</i>
-              <button type="button" onClick={() => { vpRef.current?.clearReference(); setRefInfo(null); void clearRef().catch(() => undefined); }}>移除</button>
+              <button
+                type="button"
+                title="移除参考件"
+                onClick={() => { vpRef.current?.clearReference(); setRefInfo(null); void clearRef().catch(() => undefined); }}
+              ><span className="ref-rm-lbl">移除</span><span className="ref-rm-ico">✕</span></button>
             </span>
           ) : null}
           <button type="button" className="tb more-btn" title="更多" onClick={() => setMore((v) => !v)}>⋯</button>
@@ -550,6 +554,30 @@ export function App(): React.ReactElement {
                   setExportOpen(true);
                 }}
               >导出…</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMore(false);
+                  setImportOpen(true);
+                }}
+              >导入工程 / 模型…</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMore(false);
+                  onSave();
+                }}
+              >保存工程 JSON</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMore(false);
+                  viewRef.current = 'iso';
+                  vpRef.current?.setView('iso');
+                  vpRef.current?.fitView();
+                  setViewTick((t) => t + 1);
+                }}
+              >视图复位（等轴 + 适配）</button>
               <button
                 type="button"
                 onClick={() => {

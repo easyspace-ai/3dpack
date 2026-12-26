@@ -1431,3 +1431,34 @@ v1.0 解决的是「东西挪到哪」，v1.2 解决的是「看起来是不是�
 ### 28.8 与参考工具仍未对齐的部分（如实记录）
 
 三角形 / 自定义轮廓、分组智能排布（smart / factory、允许分组断开）、BMS 板下绝缘 / 螺柱 / 旋转 / 极性侧栏、均衡线与余量、汇流排 PDF 1:1 模板、壳体 STL / STEP 分包、多语言、手机 Lite 版。这些属于「参考工具更细的工程参数」，不影响主线流程；需要时再逐项接。
+
+## 29. v1.4：右侧白条 + 顶栏错位（真实根因与修法）
+
+用户报「右边一块白条、上面一处变形、字体错位」。这两处都不是"审美问题"，是两条实打实的 CSS bug。
+
+### 29.1 右侧白条：一个没写样式的按钮被拉成了竖条
+
+- 根因：`src/ui/NumPanel.tsx` 收起态渲染 `<button className="numpan-mini">①②</button>`，但 `styles.css` 里**从来没有 `.numpan-mini` 这条规则**（只有一条没人用的 `.numpan.mini`）。于是它退回浏览器默认按钮样式：浅灰底 `#efefef`；又因为它是 `.stage`（`display:flex`）的**直接子项**，默认 `align-items: stretch` 把它拉成**满高**，宽度由内容撑到 ~20px —— 一条贴右边缘、从顶到底的白色竖条。
+- 现场证据：`document.elementFromPoint(innerWidth-4, y)` 在 y=100…700 每一档都命中 `BUTTON.numpan-mini`，`backgroundColor` 全是 `rgb(239,239,239)`；同时 `documentElement.scrollWidth === innerWidth`（排除页面级滚动条、也排除面板滚动条）。
+- 修法：补 `.numpan-mini` 样式 —— `position: absolute`（脱离 flex 布局）、`flex: none`、34×30 圆角小方块、深色玻璃底 + 发丝线；位置跟 `.numpan` 对齐（面板展开 `right:346px`，窄屏 `right:316px`，无面板 `right:14px; top:54px`）。
+
+### 29.2 顶栏变形：flex 子项默认可压缩，`移除` 被挤成两行
+
+- 根因一：`.top` 里 `.ref-chip`（参考件 chip：文件名 + 缩放输入 + `×` + `移除`）**没有 `flex-shrink: 0` / `white-space: nowrap`**。窗口一窄，顶栏按比例压缩每个 flex 子项，chip 被压到小于内容宽度 → 「移除」两个字竖排换行、缩放框与 `⋯` 相互压叠，这就是截图里那块"变形"。
+- 根因二：`⋯` 弹层 `.more-pop` 用的是 `position: absolute; top: 50px`，而 `.top` 是 `overflow: hidden; height: 52px` —— 菜单其实一直被顶栏裁掉，只是平时没人往那儿点。
+- 修法：
+  1. 顶栏所有一级子项 `.brand / .proj / .seg / .tb-group` 一律 `flex: 0 0 auto`，`.spacer` 改成 `flex: 1 1 auto; min-width: 2px` —— 顶栏**只允许留白伸缩，永远不压缩实体控件**；
+  2. `.ref-chip` 及内部 `input / i / button` 全部 `flex: none` + `white-space: nowrap`（`em` 保留 ellipsis 单独可缩）；
+  3. `.more-pop` 改成 `position: fixed; top: 48px; right: 12px`，跳出顶栏的 `overflow: hidden`，菜单完整可见（改完在 700px 窄窗口实测 8 项全部可读）；
+  4. 分级收起（只收整组，不挤压）：≤1100 隐「参考件」按钮与品牌副标题；≤1000 chip 收成「缩放值 ×」+ `✕` 图标（`移除` 文案换成图标，tooltip 保留）；≤900 收「箱体 / 标注」（面板 → 显示 → 视口 里仍有开关）、收「导入 / 保存 / 导出」组（`⋯` 菜单里补了「导入工程 / 模型…」「保存工程 JSON」）、收「撤销 / 重做」「适配」（`Ctrl+Z`、`F` 仍在），并在 `⋯` 里补「视图复位（等轴 + 适配）」；≤660 收工程名。
+
+### 29.3 顺手补的两处颜色兜底
+
+- `:root { color-scheme: dark }`：让原生滚动条 / 数字微调器 / 下拉弹层走暗色，不再在深色界面上冒出白块。
+- 全局 `*::-webkit-scrollbar` + `scrollbar-width/-color` 兜底（轨道透明、滑块 `#2b3543`）：任何新加的可滚动容器都不会漏出浅色轨道。
+
+### 29.4 校验
+
+- `tsc --noEmit` 干净；`vitest run` **53 passed**；`npm run build` 通过；`npm run verify:step` **5/5 PASS**。
+- 窄窗口用同源 iframe 对照页（700×700）实测：顶栏只剩「品牌 + 工程名 + 视图组 + 接线 + 测量 + chip + ⋯」，无换行、无重叠、`documentElement.scrollWidth === innerWidth`；995×772 实测右侧白条消失，`①②` 变成右上角小方块。
+- 新截图：`docs/shots/ui-fix-narrow.png`（700 宽顶栏）、`ui-fix-wide.png`（995 宽，右侧干净）。

@@ -49,6 +49,8 @@
 
   --num: 'SF Mono', ui-monospace, 'JetBrains Mono', 'Roboto Mono', Menlo, monospace;
   font-synthesis: none;
+  /* 让原生控件/滚动条/数字微调器走暗色，避免深色界面上露出白块 */
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -68,7 +70,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 ::selection { background: rgba(79, 140, 255, 0.32); }
 
-/* 滚动条：细、低对比 */
+/* 滚动条：细、低对比（全局兜底，任何可滚动容器都不会漏出浅色轨道） */
+* { scrollbar-width: thin; scrollbar-color: #2b3543 transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: #2b3543; border-radius: 8px; border: 2px solid transparent; background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover { background: #3a4757; background-clip: padding-box; }
+*::-webkit-scrollbar-corner { background: transparent; }
 .scroll::-webkit-scrollbar, .lib-grid::-webkit-scrollbar, .modal-body::-webkit-scrollbar,
 .flat-canvas::-webkit-scrollbar, .part-list::-webkit-scrollbar, .preset-list::-webkit-scrollbar { width: 8px; height: 8px; }
 .scroll::-webkit-scrollbar-thumb, .lib-grid::-webkit-scrollbar-thumb, .modal-body::-webkit-scrollbar-thumb,
@@ -101,6 +111,12 @@ button { cursor: pointer; }
   position: relative;
   z-index: 12;
 }
+/* 顶栏子项一律不压缩：窄窗口下宁可隐藏整组，也不挤压变形 */
+.top > .brand,
+.top > .proj,
+.top > .seg,
+.top > .tb-group { flex: 0 0 auto; }
+.top .spacer { flex: 1 1 auto; min-width: 2px; }
 
 .brand { display: flex; align-items: center; gap: 9px; padding-right: 4px; }
 .logo {
@@ -191,26 +207,30 @@ button { cursor: pointer; }
 /* 参考件 chip */
 .ref-chip {
   display: inline-flex; align-items: center; gap: 5px;
+  flex: 0 0 auto; white-space: nowrap;
   height: 26px; padding: 0 4px 0 8px; margin-left: 2px;
   background: var(--s2); border: 1px solid var(--line-strong); border-radius: 999px;
   font-size: 10.5px; color: var(--t2); max-width: 236px;
 }
-.ref-chip em { font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 108px; color: var(--t2); }
+.ref-chip em { font-style: normal; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 108px; color: var(--t2); }
 .ref-chip input {
+  flex: none;
   width: 42px; height: 18px; padding: 0 3px; text-align: center;
   background: #0b1016; border: 1px solid var(--line); border-radius: 4px;
   font-size: 10px; color: var(--t1); font-variant-numeric: tabular-nums;
 }
-.ref-chip i { font-style: normal; color: var(--t4); }
+.ref-chip i { flex: none; font-style: normal; color: var(--t4); }
 .ref-chip button {
-  height: 18px; padding: 0 7px; border-radius: 999px;
+  flex: none; white-space: nowrap;
+  height: 18px; padding: 0 7px; border-radius: 999px; line-height: 16px;
   background: transparent; border: 1px solid var(--line-strong); color: var(--t3); font-size: 10px;
 }
 .ref-chip button:hover { color: #ffb3b7; border-color: rgba(242, 104, 111, 0.5); background: var(--bad-weak); }
+.ref-rm-ico { display: none; }
 
 /* 更多菜单 */
 .more-pop {
-  position: absolute; right: 10px; top: 50px; z-index: 40;
+  position: fixed; right: 12px; top: 48px; z-index: 60;
   min-width: 148px; padding: 5px;
   background: #131923; border: 1px solid var(--line-strong); border-radius: var(--r-lg);
   box-shadow: var(--sh-3);
@@ -346,6 +366,19 @@ button { cursor: pointer; }
 }
 .stage.no-panel .numpan, .stage.compact .numpan { right: 14px; top: 54px; }
 .numpan.mini { width: 40px; }
+
+/* 收起态小方块：贴在画布右上角，绝不参与 stage 的 flex 拉伸（否则会变成一条白条） */
+.numpan-mini {
+  position: absolute; right: 346px; top: 14px; z-index: 8;
+  flex: none; width: 34px; height: 30px; padding: 0;
+  border-radius: var(--r); border: 1px solid var(--line-strong);
+  background: rgba(15, 20, 27, 0.92); color: var(--t2);
+  font-size: 11px; letter-spacing: 0.5px;
+  backdrop-filter: blur(14px); box-shadow: var(--sh-1);
+  transition: color 0.12s, border-color 0.12s, background 0.12s;
+}
+.numpan-mini:hover { color: #b9d2ff; border-color: var(--accent-line); background: rgba(79, 140, 255, 0.14); }
+.stage.no-panel .numpan-mini, .stage.compact .numpan-mini { right: 14px; top: 54px; }
 .numpan-head {
   display: flex; align-items: center; gap: 7px;
   padding: 8px 10px; border-bottom: 1px solid var(--line-soft);
@@ -893,12 +926,31 @@ input[type='range']:focus-visible { outline: none; }
   .tb { padding: 0 7px; }
   .tb-group { padding: 0 4px; }
   .panel.right { width: 300px; }
-  .numpan { right: 316px; }
+  .numpan, .numpan-mini { right: 316px; }
+}
+@media (max-width: 1000px) {
+  /* 窄窗口：chip 只留「缩放值 ×」+ 一个 ✕ 按钮，绝不换行 */
+  .ref-chip { padding-left: 7px; }
+  .ref-rm-lbl { display: none; }
+  .ref-rm-ico { display: inline; font-size: 10px; }
+  .ref-chip button { padding: 0 5px; }
+  .seg .tb { padding: 0 7px; }
 }
 @media (max-width: 900px) {
   .brand-txt { display: none; }
   .hud-cell { min-width: 62px; padding: 7px 9px; }
   .hud-v { font-size: 14px; }
+  /* 顶栏空间告急：低频整组收起，功能在 ⋯ 菜单 / 显示页签里仍在 */
+  .top > .tb-group.io-group,
+  .top > .tb-group.undo-group,
+  .seg .tb.fit,
+  .tb.mid-hide { display: none; }
+  .top { gap: 6px; padding: 0 10px; }
+  .title-inp { width: 104px; }
+}
+@media (max-width: 660px) {
+  .proj { display: none; }
+  .top { padding: 0 8px; gap: 5px; }
 }
 
 /* 空状态卡片：只在真实数据为空时出现 */
