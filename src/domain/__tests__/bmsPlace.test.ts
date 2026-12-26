@@ -18,7 +18,7 @@ const type: CellType = {
   termGap: 40,
   termSize: 20,
   builtin: true,
-} as CellType;
+} as unknown as CellType;
 
 const enc = (w = 400, h = 300, d = 200): Enclosure => ({
   w, h, d, wall: 2,
@@ -29,7 +29,7 @@ const enc = (w = 400, h = 300, d = 200): Enclosure => ({
   parts: [],
   bend: { r: 1, k: 0.42 },
   ext: { enabled: false },
-} as Enclosure);
+} as unknown as Enclosure);
 
 function packWith(xs: number[], zs?: number[]): Pack {
   return {
