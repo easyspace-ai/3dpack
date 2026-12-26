@@ -165,8 +165,9 @@ export function RightPanel(props: {
           <Num label="列数 X" value={cols} min={1} max={60} unit="列" onChange={(v) => st.resizeGrid(v, rows)} />
           <Num label="行数 Z" value={rows} min={1} max={40} unit="行" onChange={(v) => st.resizeGrid(cols, v)} />
         </div>
+        <Button kind="primary" onClick={() => st.resizeGrid(cols, rows)}>{`生成布局 ${cols} × ${rows}`}</Button>
         <div className="btn-row">
-          <Button kind="primary" onClick={() => st.duplicateAlong('x', cols)}>沿 X 复制 {cols} 列</Button>
+          <Button onClick={() => st.duplicateAlong('x', cols)}>沿 X 复制 {cols} 列</Button>
           <Button onClick={() => st.duplicateAlong('z', 1)}>沿 Z 复制 1 行</Button>
         </div>
         {selected.length === 1 ? (

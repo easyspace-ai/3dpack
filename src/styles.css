@@ -831,3 +831,22 @@ header::-webkit-scrollbar { display: none; }
 .right .kv span { min-width: 52px; }
 .right .kv b { white-space: nowrap; }
 .st-hint { max-width: 52vw; }
+
+/* 窄面板里成对输入不显示单位，避免被截断 */
+.right .grid2 .unit { display: none; }
+
+/* 右面板 kv：两列（label / value），不横向溢出 */
+.right .kv { grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; }
+.right .kv span { min-width: 46px; }
+.right .kv b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 下拉/输入在行内自适应，不再撑宽面板 */
+.right .row { min-width: 0; }
+.right .row-ctrl { min-width: 0; flex: 1 1 auto; }
+.right .row .sel, .right .row .inp { max-width: 100%; }
+
+/* 面板主按钮占宽（对标「生成布局」） */
+.right .btn.primary { width: 100%; }
+
+.right .btn-row { display: flex; gap: 6px; }
+.right .btn-row .btn { flex: 1; min-width: 0; padding: 0 4px; font-size: 10.5px; }
