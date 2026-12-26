@@ -124,6 +124,12 @@ export interface Pack {
     panel: PanelKey;
     /** 贴面内的中心偏移（mm，相对仓中心）：front/back → [X, Y]，left/right → [Z, Y]，top/bottom → [X, Z] */
     uv: Vec2;
+    /** 板面内旋转（度，0/90/180/270）：90° 与 270° 时宽高互换 */
+    rotate: 0 | 90 | 180 | 270;
+    /** 板下绝缘垫（云母片） */
+    insulator: { enabled: boolean; t: number };
+    /** 四角支撑柱（M3 铜柱） */
+    standoff: { enabled: boolean; d: number; h: number };
   };
   /** 电压采样线（均衡线）：每颗电芯一根细线汇到保护板 */
   balance: { enabled: boolean; gauge: number };

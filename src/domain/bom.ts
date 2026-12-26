@@ -143,6 +143,26 @@ export function buildBom(input: BomInput): BomRow[] {
     });
   }
 
+  const micaPacks = alive.filter((p) => p.pack.bms.enabled && (p.pack.bms.insulator?.enabled ?? true));
+  if (micaPacks.length > 0) {
+    rows.push({
+      item: '保护板绝缘垫',
+      spec: `云母 ${micaPacks[0]!.pack.bms.insulator?.t ?? 0.5}mm（+8mm 出边）`,
+      qty: micaPacks.length,
+      unit: '片',
+      note: '按保护板开孔 / 螺柱位对齐',
+    });
+  }
+  const standPacks = alive.filter((p) => p.pack.bms.enabled && (p.pack.bms.standoff?.enabled ?? true));
+  if (standPacks.length > 0) {
+    rows.push({
+      item: 'M3 铜柱',
+      spec: `Ø${standPacks[0]!.pack.bms.standoff?.d ?? 6}×${standPacks[0]!.pack.bms.standoff?.h ?? 8}mm`,
+      qty: standPacks.length * 4,
+      unit: '个',
+      note: `保护板四角，共 ${standPacks.length} 块板`,
+    });
+  }
   const bms = alive.filter((p) => p.pack.bms.enabled);
   if (bms.length > 0) {
     rows.push({

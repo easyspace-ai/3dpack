@@ -92,7 +92,23 @@ export function fromProject(text: string): Doc {
     if (!p.cover) p.cover = { enabled: true, t: 2, vent: { enabled: true, kind: 'circle', d: 40, w: 60, h: 40 } };
     if (!p.divider) p.divider = { enabled: true, t: 2 };
     if (!p.cable) p.cable = { enabled: true, d: 12 };
-    if (!p.bms) p.bms = { enabled: true, auto: true, size: [180, 110], thickness: 12, panel: 'right', uv: [0, 0] };
+    if (!p.bms) {
+      p.bms = {
+        enabled: true,
+        auto: true,
+        size: [180, 110],
+        thickness: 12,
+        panel: 'right',
+        uv: [0, 0],
+        rotate: 0,
+        insulator: { enabled: true, t: 0.5 },
+        standoff: { enabled: true, d: 6, h: 8 },
+      };
+    } else {
+      if (p.bms.rotate == null) p.bms.rotate = 0;
+      if (!p.bms.insulator) p.bms.insulator = { enabled: true, t: 0.5 };
+      if (!p.bms.standoff) p.bms.standoff = { enabled: true, d: 6, h: 8 };
+    }
     if (!p.epoxy) p.epoxy = { enabled: true, t: 2 };
     if (!p.foam) p.foam = { enabled: true, t: 1 };
     if (!Array.isArray(p.removedBars)) p.removedBars = [];

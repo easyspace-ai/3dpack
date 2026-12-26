@@ -953,3 +953,38 @@ describe('balance：电压采样线', () => {
     expect(first.pts[2]![2], '第三点在前缘外侧的槽里').toBeGreaterThan(first.pts[1]![2]);
   });
 });
+
+
+describe('BMS 附件：云母垫 / 支撑柱 / 板面旋转', () => {
+  it('默认生成一片云母垫和 4 个铜柱，BOM 各一行', () => {
+    const doc = createDoc();
+    doc.packs[0]!.bms.enabled = true;
+    const der = derive(doc);
+    const mica = der.bom.find((r) => r.item === '保护板绝缘垫');
+    const stand = der.bom.find((r) => r.item === 'M3 铜柱');
+    expect(mica?.qty).toBe(1);
+    expect(mica?.spec).toContain('云母');
+    expect(stand?.qty).toBe(4);
+    expect(stand?.spec).toContain('Ø6×8');
+  });
+
+  it('关掉附件后 BOM 里就没有这两行', () => {
+    const doc = createDoc();
+    doc.packs[0]!.bms.insulator = { enabled: false, t: 0.5 };
+    doc.packs[0]!.bms.standoff = { enabled: false, d: 6, h: 8 };
+    const der = derive(doc);
+    expect(der.bom.some((r) => r.item === '保护板绝缘垫')).toBe(false);
+    expect(der.bom.some((r) => r.item === 'M3 铜柱')).toBe(false);
+  });
+
+  it('旋转 90° 只是板面转 90°，不改尺寸与派生', () => {
+    const doc = createDoc();
+    const p = doc.packs[0]!;
+    const before = derive(doc).packs[0]!;
+    p.bms.rotate = 90;
+    const after = derive(doc).packs[0]!;
+    expect(p.bms.size).toEqual([180, 110]);
+    expect(after.bbox.max[0] - after.bbox.min[0]).toBeCloseTo(before.bbox.max[0] - before.bbox.min[0], 6);
+    expect(after.elec.series).toBe(before.elec.series);
+  });
+});

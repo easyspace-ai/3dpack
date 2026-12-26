@@ -58,6 +58,9 @@ export function applyPackGroups(dst: Pack, src: Pack, fields: PresetField[]): vo
       ...src.bms,
       size: [src.bms.size[0], src.bms.size[1]],
       uv: [src.bms.uv[0], src.bms.uv[1]],
+      rotate: src.bms.rotate,
+      insulator: { ...src.bms.insulator },
+      standoff: { ...src.bms.standoff },
     };
     dst.cover = { ...src.cover, vent: { ...src.cover.vent } };
     dst.divider = { ...src.divider };

@@ -1064,7 +1064,11 @@ export class Viewport {
       // 保护板：自动贴该包最近的仓壁
       const bms = pd.pack.bms;
       if (bms.enabled) {
-        const [sw, sh] = bms.size;
+        // 板面内旋转 90/270 时宽高互换
+        const rot = bms.rotate ?? 0;
+        const swapped = rot === 90 || rot === 270;
+        const sw = swapped ? bms.size[1] : bms.size[0];
+        const sh = swapped ? bms.size[0] : bms.size[1];
         const th = bms.thickness;
         const bb = pd.bbox;
         const cx = (bb.min[0] + bb.max[0]) / 2;
@@ -1112,6 +1116,82 @@ export class Viewport {
         edges.position.copy(mesh.position);
         edges.renderOrder = 6;
         g.add(mesh, edges);
+
+        // 板下绝缘垫（云母片）+ 四角支撑柱：都在板靠里那一侧
+        const nOut: [number, number, number] = isFB
+          ? [0, 0, panel === 'front' ? 1 : -1]
+          : isLR
+            ? [panel === 'right' ? 1 : -1, 0, 0]
+            : [0, panel === 'top' ? 1 : -1, 0];
+        const plateC: [number, number, number] = isFB
+          ? [px2, py2, (panel === 'front' ? 1 : -1) * (enc.d / 2 - th / 2)]
+          : isLR
+            ? [(panel === 'right' ? 1 : -1) * (enc.w / 2 - th / 2), py2, pz2]
+            : [px2, panel === 'top' ? enc.h - th / 2 : th / 2, pz2];
+        const off2 = new THREE.Vector3(pd.pack.origin[0], pd.pack.origin[1], pd.pack.origin[2]);
+        const innerC = new THREE.Vector3(
+          plateC[0] - nOut[0] * (th / 2),
+          plateC[1] - nOut[1] * (th / 2),
+          plateC[2] - nOut[2] * (th / 2),
+        );
+
+        if (bms.insulator?.enabled) {
+          const it = Math.max(0.2, bms.insulator.t);
+          const iw = sw + 8;
+          const ih = sh + 8;
+          let igeo: THREE.BufferGeometry;
+          if (isFB) igeo = new THREE.BoxGeometry(iw, ih, it);
+          else if (isLR) igeo = new THREE.BoxGeometry(it, ih, iw);
+          else igeo = new THREE.BoxGeometry(iw, it, ih);
+          const imesh = new THREE.Mesh(igeo, this.mats.mica);
+          imesh.castShadow = true;
+          imesh.position.set(
+            innerC.x - nOut[0] * (it / 2),
+            innerC.y - nOut[1] * (it / 2),
+            innerC.z - nOut[2] * (it / 2),
+          );
+          imesh.position.sub(off2);
+          g.add(imesh);
+        }
+
+        if (bms.standoff?.enabled) {
+          const sd = Math.max(2, bms.standoff.d);
+          const maxH = Math.max(2, innerC.y - pd.bbox.min[1] - 2);
+          const shh = Math.min(Math.max(2, bms.standoff.h), maxH);
+          const uu = Math.max(6, sw / 2 - 10);
+          const vv = Math.max(6, sh / 2 - 10);
+          const corners: [number, number][] = [
+            [-uu, -vv],
+            [uu, -vv],
+            [-uu, vv],
+            [uu, vv],
+          ];
+          const sgeo = new THREE.CylinderGeometry(sd / 2, sd / 2, shh, 12);
+          if (Math.abs(nOut[2]) > 0.5) sgeo.rotateX(Math.PI / 2);
+          else if (Math.abs(nOut[0]) > 0.5) sgeo.rotateZ(Math.PI / 2);
+          for (const [du, dv] of corners) {
+            const sm = new THREE.Mesh(sgeo, this.mats.brass);
+            sm.castShadow = true;
+            const base = new THREE.Vector3(innerC.x, innerC.y, innerC.z);
+            if (isFB) {
+              base.x += du;
+              base.y += dv;
+            } else if (isLR) {
+              base.z += du;
+              base.y += dv;
+            } else {
+              base.x += du;
+              base.z += dv;
+            }
+            sm.position.set(
+              base.x - nOut[0] * (shh / 2),
+              base.y - nOut[1] * (shh / 2),
+              base.z - nOut[2] * (shh / 2),
+            );
+            sm.position.sub(off2);
+            g.add(sm);
+          }
+        }
 
         // 可拖手柄：贴在保护板外侧的小青块，depthTest 关掉，始终看得见点得着
         const hs2 = Math.max(16, Math.min(sw, sh) * 0.16);

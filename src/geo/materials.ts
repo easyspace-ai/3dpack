@@ -15,6 +15,8 @@ export const C = {
   shell: 0x5c6775,
   constraint: 0x2fd08a,
   bms: 0x2b3442,
+  mica: 0xf2ede1,
+  brass: 0xc9a56a,
   gridThin: 0x1b2a3d,
   gridBold: 0x24384f,
 };
@@ -33,6 +35,8 @@ export interface Mats {
   shell: THREE.MeshStandardMaterial;
   constraint: THREE.MeshBasicMaterial;
   bms: THREE.MeshStandardMaterial;
+  mica: THREE.MeshStandardMaterial;
+  brass: THREE.MeshStandardMaterial;
   edge: THREE.LineBasicMaterial;
   select: THREE.MeshBasicMaterial;
 }
@@ -86,6 +90,8 @@ export function createMaterials(): Mats {
       depthWrite: false,
     }),
     bms: new THREE.MeshStandardMaterial({ color: C.bms, ...base, metalness: 0.4, roughness: 0.62 }),
+    mica: new THREE.MeshStandardMaterial({ color: C.mica, ...base, metalness: 0.02, roughness: 0.95 }),
+    brass: new THREE.MeshStandardMaterial({ color: C.brass, ...base, metalness: 0.85, roughness: 0.34 }),
     edge: new THREE.LineBasicMaterial({ color: 0x3a4a5e, transparent: true, opacity: 0.55 }),
     select: new THREE.MeshBasicMaterial({ color: C.accent, transparent: true, opacity: 0.22, depthWrite: false }),
   };

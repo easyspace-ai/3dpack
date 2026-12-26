@@ -370,6 +370,44 @@ export function RightPanel(props: {
           <Num label="BMS 高" value={pack.bms.size[1]} min={20} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).bms.size[1] = v; })} />
         </div>
         <Num label="BMS 厚" value={pack.bms.thickness} min={2} max={60} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).bms.thickness = v; })} />
+        <div className="grid2">
+          <Sel
+            label="板面旋转"
+            value={String(pack.bms.rotate ?? 0)}
+            options={[
+              { value: '0', label: '0°' },
+              { value: '90', label: '90°' },
+              { value: '180', label: '180°' },
+              { value: '270', label: '270°' },
+            ]}
+            onChange={(v) => st.commit((d) => { activePack(d).bms.rotate = Number(v) as 0 | 90 | 180 | 270; })}
+          />
+          <Num
+            label="绝缘垫厚"
+            value={pack.bms.insulator?.t ?? 0.5}
+            min={0.2}
+            max={5}
+            step={0.1}
+            unit="mm"
+            onChange={(v) => st.commit((d) => { activePack(d).bms.insulator.t = v; })}
+          />
+        </div>
+        <Toggle
+          label="板下绝缘垫（云母）"
+          checked={pack.bms.insulator?.enabled ?? true}
+          onChange={(v) => st.commit((d) => { activePack(d).bms.insulator.enabled = v; })}
+        />
+        <Toggle
+          label="四角支撑柱（M3 铜柱）"
+          checked={pack.bms.standoff?.enabled ?? true}
+          onChange={(v) => st.commit((d) => { activePack(d).bms.standoff.enabled = v; })}
+        />
+        {pack.bms.standoff?.enabled ? (
+          <div className="grid2">
+            <Num label="柱径" value={pack.bms.standoff.d} min={2} max={20} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).bms.standoff.d = v; })} />
+            <Num label="柱高" value={pack.bms.standoff.h} min={2} max={60} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).bms.standoff.h = v; })} />
+          </div>
+        ) : null}
         <div className="kv-title">电压采样线（均衡线）</div>
         <Toggle
           label="采样线（每颗一根）"
