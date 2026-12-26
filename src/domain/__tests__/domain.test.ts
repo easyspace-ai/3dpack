@@ -28,6 +28,7 @@ import { buildQuote, quoteTotals, toQuoteLines, type QuoteInput } from '../../io
 import { buildReport, worstClearance, type ReportMeta } from '../../io/report';
 import { bestGrid } from '../layoutFit';
 import { plansForEnergy, plansInSpace } from '../fitPlan';
+import { familySpecs } from '../templates';
 import { uniqueName } from '../../io/projectStore';
 import { kitEntries, kitReadme, safeName, type KitInput } from '../../io/deliveryKit';
 import { buildInspection, inspectSummary } from '../inspect';
@@ -1777,5 +1778,36 @@ describe('v4.1 空间反推', () => {
       expect(back.length).toBeGreaterThan(0);
       expect(back[0].total).toBeGreaterThanOrEqual(it.plan.perLayer);
     }
+  });
+});
+
+describe('v4.1 产品族', () => {
+  const T = {
+    id: 't', form: 'prism' as const, brand: '亿纬', model: 'LF280K', t: 71.5, w: 173.9, h: 207.2,
+    capAh: 280, volt: 3.2, weight: 5.4, termShape: 'square' as const, termSize: [30, 20] as [number, number],
+    termGap: 100, color: '#8aa',
+  };
+
+  it('同一串数按并数切档：颗数、容量、电量逐档翻倍', () => {
+    const list = familySpecs(T, 'SET', 16, [1, 2, 3], 3);
+    expect(list.map((x) => x.name)).toEqual(['SET-51.2V-1P', 'SET-51.2V-2P', 'SET-51.2V-3P']);
+    expect(list.map((x) => x.count)).toEqual([16, 32, 48]);
+    expect(list.map((x) => x.parallel)).toEqual([1, 2, 3]);
+    expect(list.map((x) => x.voltage)).toEqual([51.2, 51.2, 51.2]);
+    expect(list[2].capacityAh).toBe(840);
+    expect(list[2].energyKwh).toBeCloseTo(43.01, 2);
+  });
+
+  it('推荐内腔必须装得下这一档', () => {
+    for (const sp of familySpecs(T, 'SET', 16, [1, 4], 3)) {
+      const back = plansInSpace(sp.space, T, 3, sp.voltage)[0];
+      expect(back.total).toBeGreaterThanOrEqual(sp.count);
+    }
+  });
+
+  it('平台名留空就用 PACK，串数至少 1 串', () => {
+    const list = familySpecs(T, '   ', 0, [1], 3);
+    expect(list[0].name.startsWith('PACK-')).toBe(true);
+    expect(list[0].series).toBe(1);
   });
 });

@@ -2245,3 +2245,32 @@ v3.4 的分享链接已经把整个方案压进 URL（`#p=L1.…`），对方打
 
 - `vitest` +5 → **135 passed**（列行层计算 / 无电压标 guessed / 多层升序 / 装不下返回空 / 反推内腔能被原方案装满）。
 - `tsc` / `build` 绿；场景 `scripts/scenarios/s-fit.mjs`；截图 `docs/shots/ui-v40-fit.png`、`ui-v40-fit-applied.png`。
+
+## 56. v4.1 产品族：一个平台、多档容量一次生成
+
+**要解决的问题**：储能 PACK 厂商卖的不是单个型号，而是一条产品线——同一电压平台（如 51.2V）下 1P/2P/3P 三档容量。以前要把三档做出来，得建三份工程、各排一遍、各算一遍 BOM，重复劳动最多。
+
+**做法**：不复制粘贴三份，而是"一个平台（固定串数）+ 按并数切档"，每档独立工程存进本机工程库（各自内腔、BOM、报价）。
+
+- `src/domain/templates.ts`：`familySpecs(type, platform, series, parallels, gap) → FamilySpec[]`
+  - `name` = `${platform}-${series×volt}V-${p}P`，平台名留空则用 `PACK`
+  - `count = series × parallel`，`voltage = series × volt`，`capacityAh = parallel × capAh`，`energyKwh = voltage × capacityAh / 1000`
+  - `space` 由 `plansForEnergy(...)[0]` 反推 —— 保证"推荐内腔一定装得下这一档"，不靠拍脑袋
+- `src/ui/FamilyDialog.tsx`：型号 + 平台名 + 串数 + 并数 1P~4P 多选 + 预览表（规格/颗数/电压/容量/电量/推荐内腔）
+- 每个并数可选，勾几个生成几份；生成流程 `loadBlank → setTypeId → arrangeTo → setEnc → rename → putProject`，`finally` 里 `replaceDoc(before)` 把画布恢复成用户原来那份
+
+**"同一箱体平台"开关（默认开）**：各档内腔都取所有档里的最大值。理由——真实产线里 1P 和 3P 常共用一套钣金箱体，小档多出来的空间用垫块 / 假件填。关掉则每档用自己最紧凑的内腔。表里内腔一列随开关实时变化，用户能直接看出"三档共用 1189×207.2×704.6"。
+
+**同名覆盖**：重复生成同一平台（改了串数再生成）不会攒出 `SET-51.2V-1P 2`、`-1P 3` 这种垃圾条目——命中同名就用原 id 覆盖，toast 里说明"其中 N 份覆盖了同名工程"。只有名字真的没被占用时才走 `uniqueName` 加序号。
+
+**验证**
+
+| 操作 | 结果 |
+|---|---|
+| 打开产品族（亿纬 LF280K、SET、16 串、勾 1P/2P/3P） | 三行：16 芯 51.2V 280Ah 14.34kWh / 32 芯 560Ah 28.67kWh / 48 芯 840Ah 43.01kWh |
+| 同箱体开关开 | 三档内腔统一 1189 × 207.2 × 704.6 mm |
+| 生成 3 份 | 工程库写入 `SET-51.2V-1P`(16,16S1P) / `-2P`(32,16S2P) / `-3P`(48,16S3P)，弹窗自动关闭，画布回到原文档 |
+| 再生成一次 | 库里仍是 3 条，不新增副本（覆盖生效） |
+
+- `vitest` +3 → **138 passed**（逐档翻倍 / 推荐内腔装得下 / 平台名留空与串数下限）。
+- `tsc` / `build` 绿；场景 `scripts/scenarios/s-family.mjs`；截图 `docs/shots/ui-v41-family.png`。

@@ -12,6 +12,7 @@ import { ExportDialog, type ExportKind } from './ExportDialog';
 import { NewDocDialog } from './NewDocDialog';
 import { QuoteDialog } from './QuoteDialog';
 import { FitDialog } from './FitDialog';
+import { FamilyDialog } from './FamilyDialog';
 import { buildQuote, quoteTotals, toQuoteLines } from '../io/quote';
 import { loadPrices, priceKey, priceSheet } from '../io/priceStore';
 import { saveRef, loadRef, clearRef } from '../io/refStore';
@@ -92,6 +93,7 @@ export function App(): React.ReactElement {
   const [exportOpen, setExportOpen] = React.useState(false);
   const [quoteOpen, setQuoteOpen] = React.useState(false);
   const [fitOpen, setFitOpen] = React.useState(false);
+  const [famOpen, setFamOpen] = React.useState(false);
   /** 只读查看（别人发来的分享方案）：锁编辑、锁草稿，别把别人的方案写成本机草稿 */
   const [readOnly, setReadOnlyState] = React.useState(false);
   const roRef = React.useRef(false);
@@ -979,6 +981,7 @@ export function App(): React.ReactElement {
       { id: 'f-proj', group: '文件', title: '工程库（本机多方案）', kw: '存档 切换 我的工程', run: () => setProjOpen(true) },
       { id: 'f-linkro', group: '文件', title: '只读分享链接（给客户看，改不动）', kw: 'link 只读 客户 分享 view', run: () => onShare(true) },
       { id: 'f-fit', group: '文件', title: '反推布局（给仓算芯 / 给度数算箱）', kw: 'fit 反推 空间 容量 能装多少 kwh 尺寸', run: () => setFitOpen(true) },
+      { id: 'f-family', group: '文件', title: '产品族（一个平台生成 1P/2P/3P 多档）', kw: 'family 产品族 机型 档位 平台 系列', run: () => setFamOpen(true) },
       { id: 'c-insp', group: '检查', title: '体检（全部检查项）', kw: '自检 干涉 余量 压降', run: () => setInspOpen(true) },
     ];
   }, [undo, redo, deleteSelected, onExportKit, onExportWiring, onExportReport, onExportStep, onExportQuote, onSave, onShare]);
@@ -1234,6 +1237,13 @@ export function App(): React.ReactElement {
                   setImportOpen(true);
                 }}
               >导入工程 / 模型…</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMore(false);
+                  setFamOpen(true);
+                }}
+              >产品族（多档容量一次生成）…</button>
               <button
                 type="button"
                 onClick={() => {
@@ -1581,6 +1591,7 @@ export function App(): React.ReactElement {
       ) : null}
 
       {fitOpen ? <FitDialog onClose={() => setFitOpen(false)} onToast={say} /> : null}
+      {famOpen ? <FamilyDialog onClose={() => setFamOpen(false)} onToast={say} /> : null}
 
       {quoteOpen ? (
         <QuoteDialog
