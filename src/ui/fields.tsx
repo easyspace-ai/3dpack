@@ -1,4 +1,5 @@
 import React from 'react';
+import { useStore } from '../doc/store';
 
 /** 当前激活的分页（参数 / 设计 / 显示 / 数据），Section 按 tab 归属自动显隐 */
 export const TabCtx = React.createContext<string>('param');
@@ -25,10 +26,25 @@ export function Section(props: {
   );
 }
 
-export function Row(props: { label: string; children: React.ReactNode; unit?: string }): React.ReactElement {
+export function Row(props: {
+  label: string;
+  children: React.ReactNode;
+  unit?: string;
+  /** 允许拖标签调数值（参数区的数值行） */
+  scrub?: boolean;
+  onLabelDown?: (e: React.PointerEvent<HTMLSpanElement>) => void;
+  onLabelMove?: (e: React.PointerEvent<HTMLSpanElement>) => void;
+  onLabelUp?: (e: React.PointerEvent<HTMLSpanElement>) => void;
+}): React.ReactElement {
   return (
     <label className="row">
-      <span className="row-label">{props.label}</span>
+      <span
+        className={`row-label${props.scrub ? ' scrub' : ''}`}
+        onPointerDown={props.onLabelDown}
+        onPointerMove={props.onLabelMove}
+        onPointerUp={props.onLabelUp}
+        onPointerCancel={props.onLabelUp}
+      >{props.label}</span>
       <span className="row-ctrl">
         {props.children}
         {props.unit ? <em className="unit">{props.unit}</em> : null}
@@ -53,8 +69,49 @@ export function Num(props: {
     if (Number.isFinite(v)) props.onChange(clamp(v, props.min, props.max));
     else setTxt(String(props.value));
   };
+  // 拖标签改数值（v4.9）：按住参数名左右拖 = 微调，Shift 拖 = 1/10 步长。
+  // 单击不触发（位移 <3px 就放弃），所以「点一下改字」的老习惯不受影响。
+  const drag = React.useRef<{ x0: number; v0: number; moved: boolean } | null>(null);
+  const stepOf = (ev: React.PointerEvent): number => (props.step ?? 1) * (ev.shiftKey ? 0.1 : 1);
+  const labelDown = (ev: React.PointerEvent<HTMLSpanElement>): void => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    try {
+      ev.currentTarget.setPointerCapture(ev.pointerId);
+    } catch {
+      /* 合成事件 / 老浏览器没有指针捕获，靠冒泡也能拖 */
+    }
+    drag.current = { x0: ev.clientX, v0: Number(props.value) || 0, moved: false };
+    useStore.getState().beginScrub();
+  };
+  const labelMove = (ev: React.PointerEvent<HTMLSpanElement>): void => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = ev.clientX - d.x0;
+    if (!d.moved) {
+      if (Math.abs(dx) < 3) return;
+      d.moved = true;
+      document.body.classList.add('scrubbing');
+    }
+    const nv = clamp(d.v0 + dx * stepOf(ev), props.min, props.max);
+    const shown = Math.round(nv * 100) / 100;
+    setTxt(String(shown));
+    props.onChange(nv);
+  };
+  const labelUp = (): void => {
+    drag.current = null;
+    document.body.classList.remove('scrubbing');
+    useStore.getState().endScrub();
+  };
   return (
-    <Row label={props.label} unit={props.unit}>
+    <Row
+      label={props.label}
+      unit={props.unit}
+      scrub
+      onLabelDown={labelDown}
+      onLabelMove={labelMove}
+      onLabelUp={labelUp}
+    >
       <input
         className="inp"
         value={txt}

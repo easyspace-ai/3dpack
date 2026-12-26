@@ -29,6 +29,12 @@ export interface Store {
   presets: Preset[];
   /** 拖箱壁开始时的箱体快照（用于一次撤销） */
   wallStart: Enclosure | null;
+  /** 连续拖拽（拖标签调数值等）：期间所有 commit 合并成一次撤销 */
+  scrub: number;
+  scrubBase: Doc | null;
+
+  beginScrub: () => void;
+  endScrub: () => void;
 
   commit: (fn: (d: Doc) => void, hint?: string) => void;
   undo: () => void;
@@ -267,8 +273,40 @@ export const useStore = create<Store>()(
     wireFrom: null,
     presets: loadPresets(),
     wallStart: null,
+    scrub: 0,
+    scrubBase: null,
+
+    beginScrub: () => {
+      set((s) => {
+        if (s.scrub === 0) s.scrubBase = clone(get().doc);
+        s.scrub += 1;
+      });
+    },
+    endScrub: () => {
+      set((s) => {
+        s.scrub = Math.max(0, s.scrub - 1);
+        if (s.scrub === 0 && s.scrubBase) {
+          const changed = JSON.stringify(s.scrubBase) !== JSON.stringify(s.doc);
+          if (changed) {
+            s.past.push(s.scrubBase);
+            if (s.past.length > 60) s.past.shift();
+            s.future = [];
+          }
+          s.scrubBase = null;
+        }
+      });
+    },
 
     commit: (fn, hint) => {
+      // 拖拽过程中不逐帧推进历史，一次拖完只留一个撤销点
+      if (get().scrub > 0) {
+        set((s) => {
+          fn(s.doc as Doc);
+          s.rev += 1;
+          if (hint) s.hint = hint;
+        });
+        return;
+      }
       const before = clone(get().doc);
       set((s) => {
         fn(s.doc as Doc);
@@ -1002,4 +1040,9 @@ export function selectedPack(state: Store): Pack {
 /** 给 UI 用的电气快照 */
 export function packElec(doc: Doc, pack: Pack) {
   return computeElec(pack, typeOf(doc, pack.typeId));
+}
+
+// 开发环境调试入口：控制台 `__store.getState()` 可看 past/hint（生产构建会被 tree-shake）
+if (import.meta.env.DEV) {
+  (window as unknown as { __store?: typeof useStore }).__store = useStore;
 }

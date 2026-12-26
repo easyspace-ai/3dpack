@@ -118,6 +118,7 @@ export function App(): React.ReactElement {
   /** 只读查看（别人发来的分享方案）：锁编辑、锁草稿，别把别人的方案写成本机草稿 */
   const [readOnly, setReadOnlyState] = React.useState(false);
   const roRef = React.useRef(false);
+  const onSaveRef = React.useRef<() => void>(() => undefined);
   const setReadOnly = React.useCallback((v: boolean) => {
     roRef.current = v;
     setReadOnlyState(v);
@@ -542,6 +543,17 @@ export function App(): React.ReactElement {
         setImmersive(false);
         return;
       }
+      // 常见心智：⌘/Ctrl+S 存工程、⌘/Ctrl+E 打开导出
+      if (mod && ev.key.toLowerCase() === 's') {
+        ev.preventDefault();
+        if (!roRef.current) onSaveRef.current();
+        return;
+      }
+      if (mod && ev.key.toLowerCase() === 'e') {
+        ev.preventDefault();
+        setExportOpen(true);
+        return;
+      }
       if (ev.key === 'f' || ev.key === 'F') {
         vpRef.current?.fitView();
         return;
@@ -900,6 +912,7 @@ export function App(): React.ReactElement {
     setSavedAt(Date.now());
     say('项目已保存到本地');
   };
+  onSaveRef.current = onSave;
 
   /** 分享链接：整套方案压进网址，复制一条就能发出去 */
   const onShare = (readOnlyLink = false): void => {
@@ -1185,15 +1198,25 @@ export function App(): React.ReactElement {
             <span>{der.elec.series}S{der.elec.parallel}P</span>
             <i className="sep" />
             <span>{kb()}</span>
-            <button
-              type="button"
-              className="proj-lib"
-              title="我的工程：本机多方案存档与切换"
-              onClick={() => setProjOpen(true)}
-            ><span className="pl-ico">▤</span><span className="pl-txt">工程库</span></button>
           </span>
+          <button
+            type="button"
+            className="proj-lib"
+            title="我的工程：本机多方案存档与切换"
+            onClick={() => setProjOpen(true)}
+          ><span className="pl-ico">▤</span><span className="pl-txt">工程库</span></button>
         </div>
         <div className="spacer" />
+        <button
+          type="button"
+          className="cmd-btn"
+          title="命令面板：搜功能、搜参数（⌘K / Ctrl+K）"
+          onClick={() => setCmdOpen(true)}
+        >
+          <span className="cmd-ico">⌕</span>
+          <span className="cmd-txt">命令</span>
+          <kbd className="cmd-kbd">⌘K</kbd>
+        </button>
         <button
           type="button"
           className={`tb ws-open${dockOpen ? ' on' : ''}`}
@@ -1222,54 +1245,49 @@ export function App(): React.ReactElement {
           <button type="button" className="ti" title="撤销（Ctrl+Z）" disabled={past === 0} onClick={undo}>↶</button>
           <button type="button" className="ti" title="重做（Ctrl+Shift+Z）" disabled={future === 0} onClick={redo}>↷</button>
         </div>
-        <div className="tb-group">
+        <div className="tb-group edit-group">
           <button
             type="button"
-            className={`tb mid-hide${wallBox ? ' on' : ''}`}
-            title="拖绿色手柄直接改箱体内腔尺寸"
+            className={`ti text-ti${wallBox ? ' on' : ''}`}
+            title="箱体编辑：拖绿色手柄直接改内腔尺寸"
+            aria-label="箱体编辑"
             onClick={() => {
               const v = !wallBox;
               setWallBox(v);
               vpRef.current?.setWallHandles(v);
               setToast(v ? '箱体编辑：拖面中心绿色手柄改内腔尺寸' : '箱体编辑已关闭');
             }}
-          >箱体</button>
+          >箱</button>
           <button
             type="button"
-            className={`tb mid-hide${dims ? ' on' : ''}`}
-            title="显示箱体三向尺寸标注"
+            className={`ti text-ti${dims ? ' on' : ''}`}
+            title="尺寸标注：显示箱体三向内腔尺寸"
+            aria-label="尺寸标注"
             onClick={() => {
               const v = !dims;
               setDims(v);
               vpRef.current?.setDims(v);
             }}
-          >标注</button>
+          >注</button>
           <button
             type="button"
-            className={`tb${mode === 'wire' ? ' on' : ''}`}
-            title="接线模式（W）"
+            className={`ti text-ti${mode === 'wire' ? ' on' : ''}`}
+            title="接线模式（W）：点两颗极柱即连一根铜排"
+            aria-label="接线模式"
             onClick={() => useStore.getState().setMode(mode === 'wire' ? 'select' : 'wire')}
-          >
-            {mode === 'wire' ? '接线中' : '接线'}
-          </button>
+          >线</button>
           <button
             type="button"
-            className={`tb${mode === 'measure' ? ' on' : ''}`}
+            className={`ti text-ti${mode === 'measure' ? ' on' : ''}`}
             title="测量尺（M）：点两颗电芯看表面距离"
+            aria-label="测量尺"
             onClick={() => useStore.getState().setMode(mode === 'measure' ? 'select' : 'measure')}
-          >
-            {mode === 'measure' ? '测量中' : '测量'}
-          </button>
+          >测</button>
         </div>
         <div className="tb-group io-group">
-          <button type="button" className="tb new-btn" title="新建工程（空白 / 示例）" onClick={() => setNewOpen(true)}>新建</button>
-          <button type="button" className="tb" title="反推布局：给仓算能装多少芯 / 给度数算箱多大" onClick={() => setFitOpen(true)}>反推</button>
-          <button type="button" className="tb" title="导入 STEP / STL / GLB / 工程 JSON" onClick={() => setImportOpen(true)}>导入</button>
-          <button type="button" className="tb" title="保存工程到本地（.json）" onClick={onSave}>保存</button>
-          <button type="button" className="tb acc" title="导出工程 / 展开图 / BOM / 模型" onClick={() => setExportOpen(true)}>导出</button>
+          <button type="button" className="tb" title="保存工程到本地（⌘S / Ctrl+S）" onClick={onSave}>保存</button>
         </div>
-        <div className="tb-group">
-          <button type="button" className="tb narrow-hide" title="导入 STEP / STL / GLB 参考件" onClick={() => refFileRef.current?.click()}>参考件</button>
+        <div className="tb-group tail-group">
           {refInfo ? (
             <span className="ref-chip" title={refInfo.name}>
               <em title={refInfo.name}>{refInfo.name}</em>
@@ -1409,7 +1427,8 @@ export function App(): React.ReactElement {
               ) : null}
             </span>
           ) : null}
-          <button type="button" className="tb more-btn" title="更多" onClick={() => setMore((v) => !v)}>⋯</button>
+          <button type="button" className="ti more-btn" title="更多：新建 / 导入参考件 / 放大产品族 / 截图 / 沉浸模式" onClick={() => setMore((v) => !v)}>⋯</button>
+          <button type="button" className="tb acc exp-btn" title="导出工程 / 展开图 / BOM / 模型（Ctrl+E）" onClick={() => setExportOpen(true)}>导出</button>
           {more ? (
             <div className="more-pop">
               <button
@@ -1440,6 +1459,13 @@ export function App(): React.ReactElement {
                   setImportOpen(true);
                 }}
               >导入工程 / 模型…</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMore(false);
+                  setFitOpen(true);
+                }}
+              >反推布局（按仓算芯 / 按度数算箱）…</button>
               <button
                 type="button"
                 onClick={() => {
@@ -1572,6 +1598,7 @@ export function App(): React.ReactElement {
                 生成 4 × 3
               </button>
               <button type="button" className="btn" onClick={() => setImportOpen(true)}>导入 STEP</button>
+              <button type="button" className="btn" onClick={() => setNewOpen(true)}>示例工程</button>
             </div>
           </div>
         ) : null}
@@ -1632,7 +1659,19 @@ export function App(): React.ReactElement {
           <div className={`hud-cell ${der.elec.cellCount === 0 ? '' : der.collisions.length > 0 ? 'bad' : 'ok'}`}>
             <span className="hud-k">干涉</span>
             <span className={der.elec.cellCount === 0 ? 'hud-v idle' : 'hud-v'}>
-              {der.elec.cellCount === 0 ? '—' : der.collisions.length > 0 ? `${der.collisions.length} 处` : '通过'}
+              {der.elec.cellCount === 0 ? (
+                '—'
+              ) : der.collisions.length > 0 ? (
+                <>
+                  <i className="hud-dot bad" />
+                  {der.collisions.length} 处
+                </>
+              ) : (
+                <>
+                  <i className="hud-dot ok" />
+                  通过
+                </>
+              )}
             </span>
           </div>
           {der.holes.issues.length > 0 ? (
@@ -1651,6 +1690,7 @@ export function App(): React.ReactElement {
             >
               <span className="hud-k">开孔</span>
               <span className="hud-v">
+                <i className={`hud-dot ${der.holes.badCount > 0 ? 'bad' : 'warn'}`} />
                 {der.holes.badCount > 0 ? `${der.holes.badCount} 处冲突` : `${der.holes.warnCount} 处告警`}
               </span>
             </button>

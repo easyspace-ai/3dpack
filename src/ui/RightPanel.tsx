@@ -224,8 +224,10 @@ export function RightPanel(props: {
             max={200}
             value={tS || der.elec.series || 1}
             onChange={(e) => setTS(Math.max(1, Number(e.target.value) || 1))}
+            aria-label="串数 S"
           />
           <em>S</em>
+          <span className="aa-x">×</span>
           <input
             className="aa-in"
             type="number"
@@ -233,14 +235,16 @@ export function RightPanel(props: {
             max={8}
             value={tP || pack.parallel || 1}
             onChange={(e) => setTP(Math.max(1, Number(e.target.value) || 1))}
+            aria-label="并数 P"
           />
           <em>P</em>
           <button
             type="button"
             className="aa-go"
             onClick={() => st.arrangeTo(tS || der.elec.series || 1, tP || pack.parallel || 1)}
+            title={`按 ${tS || der.elec.series || 1}S${tP || pack.parallel || 1}P 重排（共 ${(tS || der.elec.series || 1) * (tP || pack.parallel || 1)} 芯）`}
           >
-            排 {(tS || der.elec.series || 1) * (tP || pack.parallel || 1)} 芯
+            重排
           </button>
         </div>
         <p className="tip">「按串并排布」按电芯数在仓内选最省空间的阵列（装不下会顺手扩箱），再按 P 重排极性编号。</p>
