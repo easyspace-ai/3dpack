@@ -12,7 +12,9 @@ import { ExportDialog } from './ExportDialog';
 import { saveRef, loadRef, clearRef } from '../io/refStore';
 import { bomToCsv } from '../domain/bom';
 import { flatsToDxf } from '../io/dxf';
-import { download, fromProject, toProject } from '../io/project';
+import { download, downloadBlob, fromProject, toProject } from '../io/project';
+import { makeZip } from '../io/zip';
+import { geomToStl } from '../domain/holder';
 
 const SHORTCUTS = '拖箭头阵列 · 拖角点拉伸 · 滚轮缩放 · 右键平移 · Del 删除 · Ctrl+Z 撤销 · W 接线';
 
@@ -310,10 +312,51 @@ export function App(): React.ReactElement {
     say('BOM 已导出');
   };
 
-  const onExport = (kind: 'json' | 'dxf' | 'bom' | 'stl' | 'glb'): void => {
+  /** 分件 ZIP：每件一个 STL + 展开图 + BOM + 工程 + 说明，直接发钣金/激光/切片 */
+  const onExportParts = (): void => {
+    const vp = vpRef.current;
+    if (!vp) {
+      say('视口还没准备好');
+      return;
+    }
+    const parts = vp.collectParts();
+    if (parts.length === 0) {
+      say('当前没有可导出的模型');
+      return;
+    }
+    const enc = new TextEncoder();
+    const entries: { name: string; data: Uint8Array<ArrayBuffer> }[] = parts.map((p) => ({
+      name: `stl/${p.name}.stl`,
+      data: geomToStl(p.geom),
+    }));
+    entries.push({
+      name: '展开图.dxf',
+      data: enc.encode(flatsToDxf(der.flats, doc.name || 'PACKFORGE')),
+    });
+    entries.push({ name: 'BOM.csv', data: enc.encode(`\ufeff${bomToCsv(der.bom)}`) });
+    entries.push({ name: '工程.packproj.json', data: enc.encode(toProject(doc)) });
+    const lines = [
+      'PackForge 分件导出包',
+      `工程：${doc.name || '未命名'}`,
+      `件数：${parts.length}`,
+      '',
+      'stl/ 下每件一个二进制 STL，单位 mm，已按世界坐标摆好：',
+      ...parts.map((p) => `  · ${p.name}.stl`),
+      '',
+      '展开图.dxf：箱体折弯展开（R12 / mm），给钣金 / 激光。',
+      'BOM.csv：物料清单（UTF-8 带 BOM，Excel 直接开）。',
+      '工程.packproj.json：可再导入继续改。',
+    ];
+    entries.push({ name: '说明.txt', data: enc.encode(lines.join('\n')) });
+    downloadBlob(`${doc.name || 'pack'}-分件.zip`, makeZip(entries));
+    say(`已导出分件 ZIP：${parts.length} 件`);
+  };
+
+  const onExport = (kind: 'json' | 'dxf' | 'bom' | 'stl' | 'glb' | 'parts'): void => {
     if (kind === 'json') onSave();
     else if (kind === 'dxf') onExportDxf();
     else if (kind === 'bom') onExportBom();
+    else if (kind === 'parts') onExportParts();
   };
 
   const onSave = (): void => {
@@ -758,6 +801,7 @@ export function App(): React.ReactElement {
           onToggleWire={() => useStore.getState().setMode(mode === 'wire' ? 'select' : 'wire')}
           onImmersive={() => setImmersive(true)}
           onShot={onShot}
+          onExportParts={onExportParts}
           onClose={compact && showPanel ? () => setShowPanel(false) : undefined}
           onPreview={() => setPreview(true)}
           onExportDxf={onExportDxf}

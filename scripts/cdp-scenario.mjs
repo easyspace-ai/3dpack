@@ -132,6 +132,8 @@ const t = {
     await mouse('mouseReleased', x, y, { buttons: 0 });
     await sleep(300);
   },
+  /** 原始 CDP 命令（如 Page.setDownloadBehavior） */
+  send,
   key: async (key, code = key, keyCode = key === 'Enter' ? 13 : 27) => {
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode });

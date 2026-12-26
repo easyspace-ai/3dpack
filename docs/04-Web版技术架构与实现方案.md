@@ -1619,3 +1619,41 @@ v1.0 解决的是「东西挪到哪」，v1.2 解决的是「看起来是不是�
 「包覆 / 绝缘」段 BMS 厚下面加：板面旋转下拉（0/90/180/270）+ 绝缘垫厚、两个 Toggle、柱径/柱高两格。
 - `vitest` +3：默认 BOM 有云母 1 片 / 铜柱 4 个且规格串对；关掉后两行消失；旋转 90° 不改 `size` 与电芯派生（只影响渲染）。共 **70 passed**。
 - 截图 `docs/shots/ui-v20-bms-attach.png`：顶板 BMS（旋转 90°）+ 剖面，能看到深灰板、四周出边的云母垫和角上的铜柱。
+
+
+## 36. v2.1：分件 ZIP 导出（一件一个 STL）
+
+### 36.1 为什么不是「一个大 STL」
+之前导出的是把场景里所有 mesh 合并成一个 STL：能看，但不能用——钣金厂要单独的外壳、激光要单独的上盖、切片要单独的电芯支架。参考站卖的就是「分件交付」。
+
+### 36.2 分件靠命名，不靠场景树结构
+`Viewport` 在建模时给关键 mesh 打 `userData.partName`：铜排 / 环氧板 / 上盖板 / 层间隔板 / 泡棉包覆 / 线缆 / 保护板 / 云母垫 / 支撑铜柱 / 箱体外壳；电芯是全局 `InstancedMesh`，按电芯型号命名 `电芯-<model>`；端子拾取体（`hitP/hitN`）和编号贴图打 `skipExport`。
+`collectParts()` 遍历 `packRoot` 与 `shellGroup`：
+- 包内的件加前缀 → `电池包 A-铜排`；
+- `InstancedMesh` 按实例矩阵逐个展开成世界坐标；
+- 只保留 `position/normal` 两个属性再 `mergeGeometries` —— 不同零件的 uv/color 不一致时 three 的合并会直接返回 `null`，这是第一版漏掉整组电芯的原因；
+- `packRoot` 直接子节点里跳过已归包的 group，否则包内件会重复一遍。
+
+### 36.3 ZIP 结构与编码
+`分件.zip` 内含 `stl/<件名>.stl`、`展开图.dxf`、`BOM.csv`（UTF-8 BOM）、`工程.packproj.json`、`说明.txt`（列出件数与本包说明）。
+`makeZip()` 之前没写 general purpose bit 11，中文文件名在解压端会变乱码；现在本地头与中央目录都置 `0x0800`（UTF-8 文件名），Python / 7-zip / Windows 资源管理器都能正确显示。
+
+### 36.4 入口
+顶栏「导出」面板新增第 6 项「分件 .zip」；右侧「数据」页「导出 BOM」旁也加了「分件 ZIP」快捷按钮，不弹面板一键出包。
+
+### 36.5 实测（headless Chromium 真机导出）
+```
+stl/电池包 A-保护板.stl      12×110×180   12 三角
+stl/电池包 A-环氧板.stl      303×2×535.7  12 三角
+stl/电池包 A-泡棉包覆.stl    297×211×530  32 三角
+stl/电池包 A-上盖板.stl      301×2×533.7  176 三角
+stl/电池包 A-铜排.stl        249×34×467   156 三角
+stl/电池包 A-线缆.stl        …            896 三角
+stl/电池包 A-云母垫.stl      0.5×118×188  12 三角
+stl/电池包 A-支撑铜柱.stl    8×96×166     192 三角
+stl/电芯-LF280K.stl          293.9×210.6×525.1  576 三角
+stl/箱体外壳.stl             344×236×584  288 三角
+```
+外壳比箱内尺寸每边多 2mm（钣金厚），电芯阵列与 12 颗 × 48 三角对得上，说明世界坐标没算错。
+- `vitest` +1：ZIP 本地头与中央目录都是 `0x0800`，共 **71 passed**。
+- 截图 `docs/shots/ui-v21-parts.png`（导出面板第 6 项）；场景脚本 `scripts/scenarios/s-parts.mjs`（`Page.setDownloadBehavior` 落到 `/tmp/pf-dl` 再用 Python 校验）。

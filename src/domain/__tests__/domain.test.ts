@@ -988,3 +988,17 @@ describe('BMS 附件：云母垫 / 支撑柱 / 板面旋转', () => {
     expect(after.elec.series).toBe(before.elec.series);
   });
 });
+
+
+describe('ZIP 中文文件名', () => {
+  it('本地头与中央目录都带 UTF-8 标志位（0x0800）', async () => {
+    const blob = makeZip([{ name: 'stl/电池包 A-铜排.stl', data: new Uint8Array([1, 2, 3]) }]);
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    const dv = new DataView(buf.buffer);
+    expect(dv.getUint16(6, true)).toBe(0x0800);
+    // 中央目录紧跟数据之后
+    const cdOff = buf.length - 22 - 46 - new TextEncoder().encode('stl/电池包 A-铜排.stl').length;
+    expect(dv.getUint32(cdOff, true)).toBe(0x02014b50);
+    expect(dv.getUint16(cdOff + 8, true)).toBe(0x0800);
+  });
+});

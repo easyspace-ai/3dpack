@@ -39,7 +39,7 @@ export function makeZip(entries: ZipEntry[]): Blob {
     const local = new Uint8Array([
       ...u32(0x04034b50),
       ...u16(20),
-      ...u16(0),
+      ...u16(0x0800), // UTF-8 文件名标志
       ...u16(0), // store
       ...u16(0),
       ...u16(0),
@@ -56,7 +56,7 @@ export function makeZip(entries: ZipEntry[]): Blob {
         ...u32(0x02014b50),
         ...u16(20),
         ...u16(20),
-        ...u16(0),
+        ...u16(0x0800), // 与本地头一致：UTF-8 文件名
         ...u16(0),
         ...u16(0),
         ...u16(0),

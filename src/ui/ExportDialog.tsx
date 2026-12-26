@@ -2,7 +2,7 @@ import React from 'react';
 import type { Viewport } from '../view/Viewport';
 import { Button } from './fields';
 
-export type ExportKind = 'json' | 'dxf' | 'bom' | 'stl' | 'glb';
+export type ExportKind = 'json' | 'dxf' | 'bom' | 'stl' | 'glb' | 'parts';
 
 /**
  * 导出面板：工程 / 展开图 / BOM / 三角网格。
@@ -53,6 +53,7 @@ export function ExportDialog(props: {
     { k: 'bom', title: 'BOM .csv', sub: '电芯 / 汇流排 / 结构件清单' },
     { k: 'stl', title: '模型 .stl', sub: '电芯 + 箱体三角网格，可进任意 CAD' },
     { k: 'glb', title: '模型 .glb', sub: '带材质颜色，可进 Blender / 网页' },
+    { k: 'parts', title: '分件 .zip', sub: '每件一个 STL + 展开图 + BOM + 工程，给钣金/激光/切片' },
   ];
 
   return (

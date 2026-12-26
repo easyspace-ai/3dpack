@@ -51,6 +51,8 @@ export function RightPanel(props: {
   onToggleWire: () => void;
   onImmersive: () => void;
   onShot: () => void;
+  /** 分件 ZIP：每件一个 STL + 展开图 + BOM + 工程 */
+  onExportParts?: () => void;
   /** 紧凑态下由面板自己提供关闭入口 */
   onClose?: () => void;
 }): React.ReactElement {
@@ -819,6 +821,9 @@ export function RightPanel(props: {
             download(`${doc.name || 'pack'}-BOM.csv`, `\ufeff${bomToCsv(der.bom)}`, 'text/csv');
             props.onToast('BOM 已导出');
           }}>导出 BOM</Button>
+          {props.onExportParts ? (
+            <Button kind="ghost" onClick={() => props.onExportParts?.()}>分件 ZIP</Button>
+          ) : null}
           <Button kind="ghost" onClick={() => props.onShot()}>截图当前视图</Button>
         </div>
         <p className="tip">出图口径：DXF 单位 mm、R12；BOM 为 UTF-8 带 BOM 的 CSV，Excel 直接开不会乱码。</p>

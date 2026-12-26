@@ -436,6 +436,10 @@ export class Viewport {
       const hitN = new THREE.InstancedMesh(box.clone(), new THREE.MeshBasicMaterial({ visible: false }), capacity);
       hitP.userData.pole = '+';
       hitN.userData.pole = '-';
+      hitP.userData.skipExport = true;
+      hitN.userData.skipExport = true;
+      for (const m of [body, cap, poles]) m.userData.partName = `电芯-${type.model}`;
+      if (nums.mesh) nums.mesh.userData.skipExport = true;
       void half;
       for (const m of [body, cap, poles]) {
         m.frustumCulled = false;
@@ -928,6 +932,7 @@ export class Viewport {
         this.packRoot.add(g);
       }
       g.clear();
+      g.userData.packName = pd.pack.name || `电池包${idx + 1}`;
       g.visible = pd.pack.visible;
       g.position.set(pd.pack.origin[0], this.packLift(idx, pd.pack), pd.pack.origin[2]);
 
@@ -938,6 +943,7 @@ export class Viewport {
           const mesh = new THREE.Mesh(geo, this.mats.bar);
           mesh.castShadow = true;
           mesh.userData.barId = b.id;
+          mesh.userData.partName = '铜排';
           mesh.userData.packId = pd.pack.id;
           this.barMeshes.push(mesh);
           g.add(mesh);
@@ -957,6 +963,7 @@ export class Viewport {
         );
         const m = new THREE.Mesh(geo, this.mats.epoxy);
         m.renderOrder = 2;
+        m.userData.partName = '环氧板';
         g.add(m);
       }
 
@@ -980,7 +987,9 @@ export class Viewport {
           box(t, h, d, cx + w / 2 - t / 2, h / 2, cz),
           box(t, h, d, cx - w / 2 + t / 2, h / 2, cz),
         ]);
-        g.add(new THREE.Mesh(geo, this.mats.foam));
+        const fm = new THREE.Mesh(geo, this.mats.foam);
+        fm.userData.partName = '泡棉包覆';
+        g.add(fm);
       }
 
       // 内部线缆：总正/总负 → 保护板
@@ -989,6 +998,7 @@ export class Viewport {
         const geo = new THREE.TubeGeometry(curve, 28, Math.max(3, pd.pack.cable.d / 2), 8, false);
         const mesh = new THREE.Mesh(geo, cb.plus ? this.mats.cablePlus : this.mats.cableMinus);
         mesh.castShadow = true;
+        mesh.userData.partName = '线缆';
         g.add(mesh);
       }
 
@@ -1044,6 +1054,7 @@ export class Viewport {
         geo.translate(ccx, bb.max[1] - pd.pack.origin[1] + cov.t / 2, ccz);
         const cm = new THREE.Mesh(geo, this.mats.cover);
         cm.castShadow = true;
+        cm.userData.partName = '上盖板';
         g.add(cm);
       }
 
@@ -1058,6 +1069,7 @@ export class Viewport {
         const geo = new THREE.BoxGeometry(dw, dv.t, dd);
         geo.translate(dcx, bb.max[1] - pd.pack.origin[1] + dv.t / 2, dcz);
         const dm = new THREE.Mesh(geo, this.mats.cover);
+        dm.userData.partName = '层间隔板';
         g.add(dm);
       }
 
@@ -1106,6 +1118,7 @@ export class Viewport {
         const mesh = new THREE.Mesh(geo, this.mats.bms);
         mesh.castShadow = true;
         mesh.userData.bmsPack = pd.pack.id;
+        mesh.userData.partName = '保护板';
         mesh.userData.bmsAuto = bms.auto;
         mesh.position.set(-pd.pack.origin[0], -pd.pack.origin[1], -pd.pack.origin[2]);
         // 浅青描边：深色箱内否则看不出保护板在哪，也就不好拖
@@ -1145,6 +1158,7 @@ export class Viewport {
           else igeo = new THREE.BoxGeometry(iw, it, ih);
           const imesh = new THREE.Mesh(igeo, this.mats.mica);
           imesh.castShadow = true;
+          imesh.userData.partName = '云母垫';
           imesh.position.set(
             innerC.x - nOut[0] * (it / 2),
             innerC.y - nOut[1] * (it / 2),
@@ -1172,6 +1186,7 @@ export class Viewport {
           for (const [du, dv] of corners) {
             const sm = new THREE.Mesh(sgeo, this.mats.brass);
             sm.castShadow = true;
+            sm.userData.partName = '支撑铜柱';
             const base = new THREE.Vector3(innerC.x, innerC.y, innerC.z);
             if (isFB) {
               base.x += du;
@@ -1266,6 +1281,7 @@ export class Viewport {
       const shell = new THREE.Mesh(shellGeo, this.mats.shell);
       shell.castShadow = false;
       shell.renderOrder = 3;
+      shell.userData.partName = '箱体外壳';
       shell.position.y = liftY;
       this.shellGroup.add(shell);
       const wire = new THREE.LineSegments(new THREE.EdgesGeometry(shellGeo, 35), this.mats.edge);
@@ -1629,6 +1645,69 @@ export class Viewport {
   }
 
   /** 把电芯包 + 箱体合并成一个几何，导出 STL / GLB 给外部 CAD 用 */
+  /**
+   * 分件导出：按零件名收集世界坐标几何，供 ZIP 打包成单件 STL。
+   * 命名规则：包内件 → `电池包 A-铜排`，电芯 → `电芯-LF280K`，外壳 → `箱体外壳`；
+   * 没命名的归到 `其他`（泡棉、包覆件、支架等）。
+   */
+  collectParts(): { name: string; geom: THREE.BufferGeometry }[] {
+    this.packRoot.updateMatrixWorld(true);
+    this.shellGroup.updateMatrixWorld(true);
+    const buckets = new Map<string, THREE.BufferGeometry[]>();
+    const add = (name: string, geo: THREE.BufferGeometry, m: THREE.Matrix4): void => {
+      const c = geo.clone().applyMatrix4(m);
+      const nn = c.index ? c.toNonIndexed() : c;
+      if (!nn.getAttribute('normal')) nn.computeVertexNormals();
+      // 只留 position/normal：不同零件的 uv / color 属性不一致，mergeGeometries 会直接失败
+      const flat = new THREE.BufferGeometry();
+      flat.setAttribute('position', nn.getAttribute('position')!);
+      flat.setAttribute('normal', nn.getAttribute('normal')!);
+      const arr = buckets.get(name) ?? [];
+      arr.push(flat);
+      buckets.set(name, arr);
+    };
+    const walk = (o: THREE.Object3D, prefix: string): void => {
+      const ud = (o.userData ?? {}) as { partName?: string; skipExport?: boolean };
+      if (ud.skipExport) return;
+      const im = o as unknown as {
+        isInstancedMesh?: boolean;
+        count?: number;
+        getMatrixAt?: (i: number, m: THREE.Matrix4) => void;
+      };
+      if (im.isInstancedMesh && im.count != null && im.getMatrixAt) {
+        const local = new THREE.Matrix4();
+        for (let i = 0; i < im.count; i += 1) {
+          im.getMatrixAt(i, local);
+          add(
+            `${prefix}${ud.partName ?? '其他'}`,
+            (o as unknown as THREE.Mesh).geometry,
+            new THREE.Matrix4().multiplyMatrices(o.matrixWorld, local),
+          );
+        }
+      } else if ((o as THREE.Mesh).isMesh) {
+        add(`${prefix}${ud.partName ?? '其他'}`, (o as THREE.Mesh).geometry, o.matrixWorld);
+      }
+      for (const c of o.children) walk(c, prefix);
+    };
+    const groupIds = new Set<THREE.Object3D>([...this.packGroups.values()]);
+    for (const [, g] of this.packGroups) {
+      const nm = (g.userData?.packName as string | undefined) ?? '包';
+      walk(g, `${nm}-`);
+    }
+    // packRoot 下只处理不属任何包的东西（电芯实例、参考件），否则包内件会重复一份
+    for (const c of this.packRoot.children) {
+      if (groupIds.has(c)) continue;
+      walk(c, '');
+    }
+    walk(this.shellGroup, '');
+    const out: { name: string; geom: THREE.BufferGeometry }[] = [];
+    for (const [name, list] of buckets) {
+      const merged = mergeGeometries(list, false);
+      if (merged) out.push({ name, geom: merged });
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+  }
+
   private flattenForExport(): THREE.BufferGeometry | null {
     const parts: THREE.BufferGeometry[] = [];
     const push = (g: THREE.BufferGeometry, m: THREE.Matrix4): void => {
