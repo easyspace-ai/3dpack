@@ -30,9 +30,11 @@ export interface ViewportHooks {
   onDeleteBar: (barId: string) => void;
   /** 拖箱壁：begin 存快照 / preview 实时改 / commit 收尾 */
   onWallDrag: (phase: 'begin' | 'preview' | 'commit', patch?: { w?: number; h?: number; d?: number }) => void;
+  /** 板面内拖动开孔 / 元器件：commit 给最终 uv（相对面板中心，mm） */
+  onPanelDrag?: (phase: 'begin' | 'commit', patch?: { kind: 'cut' | 'part'; id: string; uv: [number, number] }) => void;
 }
 
-type Mode = 'idle' | 'orbit' | 'move' | 'array' | 'box' | 'wall' | 'corner' | 'bms';
+type Mode = 'idle' | 'orbit' | 'move' | 'array' | 'box' | 'wall' | 'corner' | 'bms' | 'panel';
 
 interface CellSet {
   typeId: string;
@@ -115,6 +117,25 @@ export class Viewport {
   private cornerGrid: { cols: number; rows: number } | null = null;
   private bmsDrag: { packId: string; panel: PanelKey; uv: [number, number] } | null = null;
   private bmsHandles = new THREE.Group();
+  /** 开孔 / 元器件的板面拖动手柄 */
+  private cutHandles = new THREE.Group();
+  private panelDrag: {
+    kind: 'cut' | 'part';
+    id: string;
+    def: THREE.Matrix4;
+    inv: THREE.Matrix4;
+    w: number;
+    h: number;
+    half: [number, number];
+    zLocal: number;
+    uv: [number, number];
+    uv0: [number, number];
+    pos0: THREE.Vector3;
+    obj: THREE.Object3D;
+    grab: [number, number];
+  } | null = null;
+  /** 按下时先挂起：真正拖动超过 4px 才开始拖，避免「点一下就把元器件挪走」 */
+  private pendingPanel: { kind: 'cut' | 'part'; id: string; key: PanelKey; cx: number; cy: number } | null = null;
   private arrayStepPx = 1;
   private arrayDownY = 0;
   private downPos = { x: 0, y: 0 };
@@ -195,7 +216,7 @@ export class Viewport {
 
     this.setupEnvironment();
     this.scene.add(this.shellGroup, this.packRoot, this.selGroup, this.partsGroup, this.issueGroup);
-    this.overlay.add(this.gizmo, this.wireMark, this.cornerHandles, this.cornerBox, this.bmsHandles);
+    this.overlay.add(this.gizmo, this.wireMark, this.cornerHandles, this.cornerBox, this.bmsHandles, this.cutHandles);
     this.setupCube();
     this.bindEvents();
     this.loop();
@@ -578,9 +599,158 @@ export class Viewport {
       }
       const mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = false;
+      mesh.userData.partId = p.id;
       if (p.panel === 'top') mesh.position.y = lift;
       this.partsGroup.add(mesh);
     }
+  }
+
+  /** Esc：取消进行中的板面拖动，位置回到拖动前（不改文档） */
+  cancelPanelDrag(): boolean {
+    const d = this.panelDrag;
+    if (!d || this.mode !== 'panel') return false;
+    this.panelDrag = null;
+    this.mode = 'idle';
+    this.controls.enabled = true;
+    d.obj.position.copy(d.pos0);
+    this.hideFloat();
+    this.hooks.onHint('已取消拖动，位置回到原处');
+    return true;
+  }
+
+  /** 开孔手柄：壳体上每个手绘开孔一枚（蓝框 + 轻填充 + 中心点），拖它就在板面内移动孔位 */
+  private rebuildCutHandles(): void {
+    for (const child of [...this.cutHandles.children]) {
+      child.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+        else mat?.dispose();
+      });
+      this.cutHandles.remove(child);
+    }
+    const doc = this.doc;
+    if (!doc) return;
+    const enc = doc.enclosure;
+    if (!enc.visible || !enc.shell.enabled) return;
+    const t = Math.max(0.8, enc.shell.t);
+    const defs = panelDefs(enc, t);
+    for (const c of enc.cutouts) {
+      if (c.partId) continue;
+      const def = defs.find((d) => d.key === c.panel);
+      if (!def) continue;
+      const hu = c.kind === 'circle' ? c.r : c.w / 2;
+      const hv = c.kind === 'circle' ? c.r : c.h / 2;
+      const g = new THREE.Group();
+      // 拾取面：比孔略大 6mm，好点中
+      const hitGeo = new THREE.PlaneGeometry(Math.max(10, hu * 2 + 6), Math.max(10, hv * 2 + 6));
+      const hitMat = new THREE.MeshBasicMaterial({
+        color: 0x6fa8ff, transparent: true, opacity: 0.1,
+        depthWrite: false, side: THREE.DoubleSide, depthTest: false,
+      });
+      const hit = new THREE.Mesh(hitGeo, hitMat);
+      hit.renderOrder = 993;
+      hit.userData.cut = { id: c.id, key: c.panel };
+      g.add(hit);
+      // 蓝色描边：与真实孔边重合，看得见孔在哪
+      const shape = c.kind === 'circle'
+        ? new THREE.RingGeometry(Math.max(0.6, c.r - 0.8), c.r, 48)
+        : new THREE.EdgesGeometry(new THREE.PlaneGeometry(Math.max(3, c.w), Math.max(3, c.h)));
+      const outline = c.kind === 'circle'
+        ? new THREE.Mesh(shape, new THREE.MeshBasicMaterial({
+          color: 0x4d9bff, transparent: true, opacity: 0.95,
+          depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+        }))
+        : new THREE.LineSegments(shape, new THREE.LineBasicMaterial({
+          color: 0x5aa6ff, transparent: true, opacity: 0.95, depthTest: false,
+        }));
+      outline.renderOrder = 995;
+      g.add(outline);
+      const z = t / 2 + 2;
+      g.position.copy(new THREE.Vector3(c.uv[0], c.uv[1], z).applyMatrix4(def.m));
+      g.quaternion.setFromRotationMatrix(def.m);
+      this.cutHandles.add(g);
+    }
+  }
+
+  private ndcAt(clientX: number, clientY: number): THREE.Vector2 {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    return new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  }
+
+  private pickCutHandle(clientX: number, clientY: number): { id: string; key: PanelKey } | null {
+    if (this.cutHandles.children.length === 0) return null;
+    // 手柄可能在上一帧之后才重建，拾取前先刷新世界矩阵，避免点到旧位置
+    this.overlay.updateMatrixWorld(true);
+    this.raycaster.setFromCamera(this.ndcAt(clientX, clientY), this.camera);
+    const hits = this.raycaster.intersectObjects(this.cutHandles.children, true);
+    for (const h of hits) {
+      const ud = (h.object as THREE.Mesh).userData.cut;
+      if (ud) return ud as { id: string; key: PanelKey };
+    }
+    return null;
+  }
+
+  private pickPart(clientX: number, clientY: number): string | null {
+    if (this.partsGroup.children.length === 0) return null;
+    this.partsGroup.updateMatrixWorld(true);
+    this.raycaster.setFromCamera(this.ndcAt(clientX, clientY), this.camera);
+    const hits = this.raycaster.intersectObjects(this.partsGroup.children, false);
+    for (const h of hits) {
+      const id = (h.object as THREE.Mesh).userData.partId;
+      if (id) return id as string;
+    }
+    return null;
+  }
+
+  /** 开始拖板面内的开孔 / 元器件 */
+  private beginPanelDrag(kind: 'cut' | 'part', id: string, key: PanelKey, clientX: number, clientY: number): void {
+    const doc = this.doc;
+    if (!doc) return;
+    const enc = doc.enclosure;
+    const t = kind === 'cut' ? Math.max(0.8, enc.shell.t) : 0;
+    const def = panelDefs(enc, t).find((d) => d.key === key);
+    if (!def) return;
+    let uv: [number, number];
+    let half: [number, number];
+    let zLocal = 0;
+    if (kind === 'cut') {
+      const c = enc.cutouts.find((x) => x.id === id);
+      if (!c) return;
+      uv = [c.uv[0], c.uv[1]];
+      half = c.kind === 'circle' ? [c.r, c.r] : [c.w / 2, c.h / 2];
+      zLocal = t / 2 + 2;
+    } else {
+      const p = enc.parts.find((x) => x.id === id);
+      if (!p) return;
+      uv = [p.uv[0], p.uv[1]];
+      half = [p.size[0] / 2, p.size[1] / 2];
+    }
+    const obj = kind === 'cut'
+      ? (this.cutHandles.children.find((g) => g.children.some((o) => (o as THREE.Mesh).userData.cut?.id === id)) as THREE.Object3D | undefined)
+      : (this.partsGroup.children.find((o) => (o as THREE.Mesh).userData.partId === id) as THREE.Object3D | undefined);
+    if (!obj) return;
+    const m = def.m.clone();
+    const n = new THREE.Vector3(0, 0, 1).transformDirection(m).normalize();
+    const p0 = new THREE.Vector3(0, 0, 0).applyMatrix4(m);
+    this.dragPlane.setFromNormalAndCoplanarPoint(n, p0);
+    this.raycaster.setFromCamera(this.ndcAt(clientX, clientY), this.camera);
+    this.raycaster.ray.intersectPlane(this.dragPlane, this.dragStart);
+    const inv = new THREE.Matrix4().copy(m).invert();
+    const l0 = this.dragStart.clone().applyMatrix4(inv);
+    this.panelDrag = {
+      kind, id, def: m, inv,
+      w: def.w, h: def.h, half, zLocal, uv, uv0: [uv[0], uv[1]], obj,
+      pos0: obj.position.clone(),
+      grab: [uv[0] - l0.x, uv[1] - l0.y],
+    };
+    this.mode = 'panel';
+    this.controls.enabled = false;
+    this.hooks.onPanelDrag?.('begin');
+    this.hooks.onHint(kind === 'cut'
+      ? '拖动开孔：在板面内移动位置，松手生效（Esc 前可 Ctrl+Z 撤）'
+      : '拖动元器件：在板面内移动位置，松手生效');
   }
 
   /** 箱体三向尺寸标注：外扩标注线 + 文字牌 */
@@ -899,6 +1069,7 @@ export class Viewport {
 
     if (!enc.visible) return;
     this.rebuildParts();
+    this.rebuildCutHandles();
 
     // 约束域：绿色棱线
     const innerGeo = new THREE.BoxGeometry(enc.w, enc.h, enc.d);
@@ -1605,6 +1776,20 @@ export class Viewport {
       return;
     }
 
+    const cutHit = this.pickCutHandle(ev.clientX, ev.clientY);
+    if (cutHit) {
+      this.pendingPanel = { kind: 'cut', id: cutHit.id, key: cutHit.key, cx: ev.clientX, cy: ev.clientY };
+      return;
+    }
+    const partId = this.pickPart(ev.clientX, ev.clientY);
+    if (partId) {
+      const part = this.doc.enclosure.parts.find((q) => q.id === partId);
+      if (part) {
+        this.pendingPanel = { kind: 'part', id: partId, key: part.panel, cx: ev.clientX, cy: ev.clientY };
+        return;
+      }
+    }
+
     const bmsHit = this.pickBms(ev.clientX, ev.clientY);
     if (bmsHit) {
       const packId = bmsHit;
@@ -1812,6 +1997,16 @@ export class Viewport {
   private onMoveEv = (ev: PointerEvent): void => {
     const dxPix = Math.abs(ev.clientX - this.downPos.x) + Math.abs(ev.clientY - this.downPos.y);
     if (dxPix > 3) this.moved = true;
+    if (this.pendingPanel && dxPix > 4) {
+      const p = this.pendingPanel;
+      this.pendingPanel = null;
+      this.beginPanelDrag(p.kind, p.id, p.key, p.cx, p.cy);
+    }
+    if (this.mode === 'idle') {
+      // 悬停在开孔 / 元器件上时给「可拖」手型，避免用户不知道能拖
+      const hot = this.pickCutHandle(ev.clientX, ev.clientY) || this.pickPart(ev.clientX, ev.clientY);
+      this.renderer.domElement.style.cursor = hot ? 'move' : '';
+    }
     if (this.mode === 'wall') {
       const dx = ev.clientX - this.wallStartMouse.x;
       const dy = ev.clientY - this.wallStartMouse.y;
@@ -1868,6 +2063,24 @@ export class Viewport {
     const pd = this.der.active;
     const { px, pz } = pitch(pd.type, pd.pack.gap);
 
+    if (this.mode === 'panel') {
+      const d = this.panelDrag;
+      if (!d) return;
+      const local = hit.clone().applyMatrix4(d.inv);
+      const ux = clamp(local.x + d.grab[0], -d.w / 2 + d.half[0], d.w / 2 - d.half[0]);
+      const uy = clamp(local.y + d.grab[1], -d.h / 2 + d.half[1], d.h / 2 - d.half[1]);
+      const p0 = new THREE.Vector3(d.uv[0], d.uv[1], 0).applyMatrix4(d.def);
+      const p1 = new THREE.Vector3(ux, uy, 0).applyMatrix4(d.def);
+      if (d.kind === 'cut') {
+        (d.obj as THREE.Mesh).position.copy(new THREE.Vector3(ux, uy, d.zLocal).applyMatrix4(d.def));
+      } else {
+        (d.obj as THREE.Mesh).position.add(p1.clone().sub(p0));
+      }
+      d.uv = [ux, uy];
+      this.showFloat(`${ux.toFixed(0)}, ${uy.toFixed(0)} mm`, ev.clientX, ev.clientY);
+      this.hooks.onHint(`${d.kind === 'cut' ? '开孔' : '元器件'}位置 u=${ux.toFixed(1)} v=${uy.toFixed(1)} mm（板面中心为 0）`);
+      return;
+    }
     if (this.mode === 'bms') {
       const drag = this.bmsDrag;
       if (!drag) return;
@@ -2003,6 +2216,7 @@ export class Viewport {
   }
 
   private onUp = (ev: PointerEvent): void => {
+    this.pendingPanel = null;
     this.hideFloat();
     if (this.mode === 'wall') {
       this.controls.enabled = true;
@@ -2011,6 +2225,17 @@ export class Viewport {
       const patch = this.wallAxis === 0 ? { w: enc.w } : this.wallAxis === 2 ? { d: enc.d } : { h: enc.h };
       this.hooks.onWallDrag('commit', patch);
       this.hooks.onHint('箱体尺寸已更新');
+      return;
+    }
+    if (this.mode === 'panel') {
+      this.controls.enabled = true;
+      this.mode = 'idle';
+      const d = this.panelDrag;
+      this.panelDrag = null;
+      if (d) {
+        this.hooks.onPanelDrag?.('commit', { kind: d.kind, id: d.id, uv: d.uv });
+        this.hooks.onHint(`${d.kind === 'cut' ? '开孔' : '元器件'}已移到 u=${d.uv[0].toFixed(1)} v=${d.uv[1].toFixed(1)} mm`);
+      }
       return;
     }
     if (this.mode === 'bms') {

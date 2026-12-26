@@ -1,4 +1,4 @@
-import type { Cutout, Enclosure, Part, PartKind } from '../doc/types';
+import type { Cutout, Enclosure, PanelKey, Part, PartKind } from '../doc/types';
 
 export interface PartSpec {
   label: string;
@@ -84,6 +84,24 @@ export function partOverflow(enc: Enclosure, p: Part): number {
   const [hw, hh] = half[p.panel];
   const dx = Math.abs(p.uv[0]) + p.size[0] / 2 - hw;
   const dy = Math.abs(p.uv[1]) + p.size[1] / 2 - hh;
+  return Math.max(0, dx, dy);
+}
+
+/** 开孔是否越出所在面板（返回越界量，0 表示没问题） */
+export function cutoutOverflow(enc: Enclosure, c: Cutout): number {
+  const half: Record<PanelKey, [number, number]> = {
+    front: [enc.w / 2, enc.h / 2],
+    back: [enc.w / 2, enc.h / 2],
+    left: [enc.d / 2, enc.h / 2],
+    right: [enc.d / 2, enc.h / 2],
+    top: [enc.w / 2, enc.d / 2],
+    bottom: [enc.w / 2, enc.d / 2],
+  };
+  const [hw, hh] = half[c.panel];
+  const hu = c.kind === 'circle' ? c.r : c.w / 2;
+  const hv = c.kind === 'circle' ? c.r : c.h / 2;
+  const dx = Math.abs(c.uv[0]) + hu - hw;
+  const dy = Math.abs(c.uv[1]) + hv - hh;
   return Math.max(0, dx, dy);
 }
 

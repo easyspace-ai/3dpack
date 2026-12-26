@@ -7,7 +7,7 @@ import { cellRefs, fitCheck, unfoldParts, type Fit } from '../domain/enclosure';
 import { checkCollisions } from '../domain/collision';
 import { aggregateElec, computeElec, elecConsistent } from '../domain/electrical';
 import { buildBom } from '../domain/bom';
-import { effectiveCutouts, partHitsBox, partOverflow } from '../domain/parts';
+import { cutoutOverflow, effectiveCutouts, partHitsBox, partOverflow } from '../domain/parts';
 import { useStore } from './store';
 
 /** 接触 / 引出统计（对齐参考工具的右侧结果面板） */
@@ -220,6 +220,9 @@ export function derive(doc: Doc): Derived {
     if (bbox.min[0] !== Infinity && partHitsBox(doc.enclosure, p, bbox)) {
       problems.push(`元器件「${p.label}」与电芯包干涉`);
     }
+  }
+  for (const c of doc.enclosure.cutouts.filter((q) => !q.partId)) {
+    if (cutoutOverflow(doc.enclosure, c) > 0) problems.push(`开孔「${c.label}」超出所在面板边框`);
   }
   if (!elecConsistent(packs.map((p) => p.elec)) && packs.length > 1) {
     problems.push('各包串数不一致，无法直接并联');

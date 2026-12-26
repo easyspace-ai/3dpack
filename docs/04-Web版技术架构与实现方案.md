@@ -1462,3 +1462,32 @@ v1.0 解决的是「东西挪到哪」，v1.2 解决的是「看起来是不是�
 - `tsc --noEmit` 干净；`vitest run` **53 passed**；`npm run build` 通过；`npm run verify:step` **5/5 PASS**。
 - 窄窗口用同源 iframe 对照页（700×700）实测：顶栏只剩「品牌 + 工程名 + 视图组 + 接线 + 测量 + chip + ⋯」，无换行、无重叠、`documentElement.scrollWidth === innerWidth`；995×772 实测右侧白条消失，`①②` 变成右上角小方块。
 - 新截图：`docs/shots/ui-fix-narrow.png`（700 宽顶栏）、`ui-fix-wide.png`（995 宽，右侧干净）。
+- v1.5 截图：`docs/shots/ui-v15-handle.png`（左侧板上蓝色开孔手柄）、`ui-v15-cutout.png`（开孔卡片：面板/名称/形状 + R/u/v/居中，以及修好的预设批量行）。
+
+## 30. v1.5：开孔 / 元器件「在板面内可拖」（对齐视频里的"外壳哪里开槽可以移动"）
+
+### 30.1 缺口在哪
+
+`Cutout` / `Part` 数据模型里本来就有 `uv`（注释：面板局部坐标，相对面板中心，u 沿板宽、v 沿板高），`geo/shell.ts` 的 `holesFor()`、`unfoldParts()`、`io/dxf.ts`、2D 开孔预览全都读同一份 `uv` —— **打孔与出图的通路一直是通的，唯独没有改 uv 的入口**：`store.addCutout()` 永远把新孔放在 `uv: [0, 0]`（面板正中），右侧只有「面板 / 名称 / 形状 / 尺寸 / 删除」，用户没法把孔挪到角落、也没法避开电芯或结构件。这正是「外壳哪里开槽可以移动」那条交互没复刻到位的地方。
+
+### 30.2 3D 里直接拖（主路径）
+
+- `Viewport` 新增 `cutHandles`（overlay 层的一个 Group）：每个**手绘**开孔一枚手柄 = 轻填充拾取面（opacity 0.1，比孔外扩 6mm 好点中）+ **与真实孔边重合的蓝色描边**（圆孔用 `RingGeometry` 环形网格，方孔用 `EdgesGeometry` 线框）。描边用 `depthTest: false` + `renderOrder 995`，壳体半透明或藏在壁后也能看见孔在哪。
+- 手柄挂在 `panelDefs(enc, t)` 的六面矩阵上（`position = (u, v, t/2 + 2)` 再乘矩阵），和真实孔用同一套局部坐标系，所以「看到的蓝框 = 出图打的孔」。
+- 拾取 → 拖动：`onDown` 先 `pickCutHandle()` 再 `pickPart()`，命中就挂 `pendingPanel`；**拖动超过 4px 才真正起拖**（`beginPanelDrag`），避免"点一下就把元器件挪走"，普通单击仍走原来的选电芯逻辑。
+- 拖动时把射线投到该面板所在平面，反算出局部坐标，扣掉按下时的抓取偏移 `grab`，再夹到板内（`±(w/2−半尺寸)`）；拖动过程只移动 3D 对象 + 浮动标注实时显示 `u, v mm`，**松手才提交**（`hooks.onPanelDrag('commit')` → `store.updateCutout/updatePart`，进撤销栈）。
+- **Esc 取消**：`cancelPanelDrag()` 把对象退回拖动前的 `pos0`、不改文档 —— 补上了 docs/03 §三 #10「模态操作有取消」这条。
+- 元器件也走同一条路（`partsGroup` 的 mesh 打 `userData.partId`，拖动平面取 t=0 的内表面），所以 BMS 之外的元器件同样能拖。
+- 悬停在开孔 / 元器件上时画布换成 `cursor: move`，告诉用户"这里能拖"。
+
+### 30.3 右侧面板给精确输入（辅路径）
+
+「组件开孔」每条改成两行卡片：第一行 面板名 + 名称 + 形状（矩形 / 圆孔，切换时把尺寸搬过去，不会出现 0 尺寸孔）+ 删除；第二行 **宽/高（或 R）+ u + v + 「居中」**。改了 u/v 立刻重算打孔与展开图。元器件卡片原有的 u/v 输入保留，两处与 3D 拖动双向同步。
+
+### 30.4 校验
+
+- `domain/parts.ts` 新增 `cutoutOverflow(enc, c)`：按面板真实尺寸（front/back = W×H，left/right = D×H，top/bottom = W×D）+ 孔半尺寸算越界量，`derive` 里超界就报「开孔「XXX」超出所在面板边框」。
+- 新增 2 条测试（共 **55 passed**）：①uv 决定孔心、越界可判定（含圆孔按半径）；②改 uv 会真的平移派生孔环（3D 打孔 / 展开图 / DXF 同源）。
+- `tsc --noEmit` 干净、`npm run build` 通过、`npm run verify:step` **5/5 PASS**。
+- 真机（内置浏览器，dev 5178）实测链路：蓝色环形手柄在左侧板上可见 → 从手柄处拖 39px → 落库 `uv: [0,30] → [-29.8, -0.5]`，提示条「开孔已移到 u=-29.8 v=-0.5 mm」；元器件拖动同样落库。
+- 截图：`docs/shots/ui-v15-handle.png`（左侧板上的蓝色开孔手柄）、`docs/shots/ui-v15-cutout.png`（开孔卡片：面板 / 名称 / 形状 + R·u·v·居中，以及顺带修好的预设批量行）。

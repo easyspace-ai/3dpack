@@ -468,36 +468,49 @@ export function RightPanel(props: {
             <Button key={k} kind="ghost" onClick={() => st.addPart(k as PartKind)}>{PART_SPECS[k].label}+</Button>
           ))}
         </div>
-        <p className="tip">贴在选定面板上，勾了「联动开孔」就自动在钣金件上开洞，DXF / BOM 同步。</p>
+        <p className="tip">贴在选定面板上，勾了「联动开孔」就自动在钣金件上开洞，DXF / BOM 同步；也能直接在 3D 里拖元器件改 u/v（拖过 4px 才起拖，中途 Esc 取消）。</p>
       </Section>
 
       <Section title="组件开孔" tab="design" hint={`${der.cutouts.length} 处（含联动 ${der.cutouts.length - doc.enclosure.cutouts.filter((c) => !c.partId).length}）`}>
         <div className="cut-list">
           {doc.enclosure.cutouts.filter((c) => !c.partId).map((c) => (
-            <div key={c.id} className="cut-row">
-              <span className="cut-panel">{PANEL_LABEL[c.panel]}</span>
-              <input
-                className="cut-label"
-                value={c.label}
-                onChange={(e) => st.updateCutout(c.id, { label: e.target.value })}
-              />
-              <select
-                className="mini-sel"
-                value={c.kind}
-                onChange={(e) => st.updateCutout(c.id, { kind: e.target.value as Cutout['kind'] })}
-              >
-                <option value="rect">矩形</option>
-                <option value="circle">圆孔</option>
-              </select>
-              {c.kind === 'rect' ? (
-                <>
-                  <input className="mini-inp" value={c.w} onChange={(e) => st.updateCutout(c.id, { w: Number(e.target.value) || 0 })} />
-                  <input className="mini-inp" value={c.h} onChange={(e) => st.updateCutout(c.id, { h: Number(e.target.value) || 0 })} />
-                </>
-              ) : (
-                <input className="mini-inp" value={c.r} onChange={(e) => st.updateCutout(c.id, { r: Number(e.target.value) || 0 })} />
-              )}
-              <button type="button" className="mini del" onClick={() => st.removeCutout(c.id)}>×</button>
+            <div key={c.id} className="cut-card">
+              <div className="cut-row">
+                <span className="cut-panel">{PANEL_LABEL[c.panel]}</span>
+                <input
+                  className="cut-label"
+                  value={c.label}
+                  onChange={(e) => st.updateCutout(c.id, { label: e.target.value })}
+                />
+                <select
+                  className="mini-sel"
+                  value={c.kind}
+                  onChange={(e) => {
+                    const kind = e.target.value as Cutout['kind'];
+                    // 圆↔方切换时把尺寸搬过去，避免出现 0 尺寸的孔
+                    st.updateCutout(c.id, kind === 'circle'
+                      ? { kind, r: Math.max(2, Math.round(Math.max(c.w, c.h) / 2)) }
+                      : { kind, w: Math.max(4, Math.round(c.r * 2)), h: Math.max(4, Math.round(c.r * 2)) });
+                  }}
+                >
+                  <option value="rect">矩形</option>
+                  <option value="circle">圆孔</option>
+                </select>
+                <button type="button" className="mini del" onClick={() => st.removeCutout(c.id)}>×</button>
+              </div>
+              <div className="cut-row">
+                {c.kind === 'rect' ? (
+                  <>
+                    <label className="cut-num">宽<input className="mini-inp" value={c.w} onChange={(e) => st.updateCutout(c.id, { w: Number(e.target.value) || 0 })} /></label>
+                    <label className="cut-num">高<input className="mini-inp" value={c.h} onChange={(e) => st.updateCutout(c.id, { h: Number(e.target.value) || 0 })} /></label>
+                  </>
+                ) : (
+                  <label className="cut-num">R<input className="mini-inp" value={c.r} onChange={(e) => st.updateCutout(c.id, { r: Number(e.target.value) || 0 })} /></label>
+                )}
+                <label className="cut-num">u<input className="mini-inp" value={c.uv[0]} onChange={(e) => st.updateCutout(c.id, { uv: [Number(e.target.value) || 0, c.uv[1]] }, '移动开孔')} /></label>
+                <label className="cut-num">v<input className="mini-inp" value={c.uv[1]} onChange={(e) => st.updateCutout(c.id, { uv: [c.uv[0], Number(e.target.value) || 0] }, '移动开孔')} /></label>
+                <button type="button" className="mini wide" title="回到板面中心" onClick={() => st.updateCutout(c.id, { uv: [0, 0] }, '开孔居中')}>居中</button>
+              </div>
             </div>
           ))}
           {doc.enclosure.cutouts.filter((c) => !c.partId).length === 0 ? <div className="empty">还没有手绘开孔</div> : null}
@@ -507,6 +520,7 @@ export function RightPanel(props: {
             <Button key={p} kind="ghost" onClick={() => st.addCutout(p)}>{PANEL_LABEL[p]}+</Button>
           ))}
         </div>
+        <p className="tip">u/v = 孔心相对板面中心的偏移（mm，u 沿板宽、v 沿板高），也能直接在 3D 里拖蓝色开孔框移动；越界会在校验里报。</p>
       </Section>
 
       <Section title="校验" tab="data" hint={der.problems.length ? `${der.problems.length} 项` : '通过'}>

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { activePack, createDoc, createPack, normalizePack, normalizeType, typeOf } from '../../doc/defaults';
 import { derive } from '../../doc/derive';
 import { buildArrayCells, orderCells, pitch, renumber, packBBox, termHalf, termSizeOf, terminals, unionBBox } from '../layout';
-import { effectiveCutouts, defaultPart } from '../parts';
+import { cutoutOverflow, effectiveCutouts, defaultPart } from '../parts';
 import { buildTopology, checkTopology } from '../routing';
 import { aggregateElec, computeElec } from '../electrical';
 import { bays, bendAllowance, cellRefs, fitCheck, unfold, unfoldParts } from '../enclosure';
@@ -730,5 +730,39 @@ describe('v1.3 打印支架 STL / 平台拆分 / ZIP', () => {
     expect(dv.getUint32(0, true)).toBe(0x04034b50);
     expect(buf[buf.length - 22]).toBe(0x50); // 'P' at 0x06054b50
     expect(dv.getUint16(buf.length - 22 + 10, true)).toBe(2); // 条目数
+  });
+
+  it('开孔位置：uv 决定孔心，越界可判定（板面中心为 0）', () => {
+    const doc = createDoc();
+    const enc = doc.enclosure;
+    const cut = {
+      id: 'c1', panel: 'front' as const, kind: 'rect' as const, w: 60, h: 40, r: 10,
+      uv: [0, 0] as [number, number], label: '测试孔',
+    };
+    expect(cutoutOverflow(enc, cut)).toBe(0); // 居中不越界
+    const moved = { ...cut, uv: [Math.floor(enc.w / 2) - 40, 0] as [number, number] };
+    expect(cutoutOverflow(enc, moved)).toBe(0); // 移到右侧仍在框内
+    const out = { ...cut, uv: [Math.floor(enc.w / 2), 0] as [number, number] };
+    expect(cutoutOverflow(enc, out)).toBeGreaterThan(0); // 半宽 30 已出框
+    // 圆孔按半径算：直径与正方形同尺寸时等价
+    const cir = { ...cut, kind: 'circle' as const, r: 30, uv: [0, 0] as [number, number] };
+    expect(cutoutOverflow(enc, cir)).toBe(0);
+  });
+
+  it('开孔 uv 改动会进入派生孔环（3D 打孔 / 展开图 / DXF 同源）', () => {
+    const doc = createDoc();
+    const enc = doc.enclosure;
+    enc.shell.enabled = true;
+    const base = { id: 'c1', panel: 'top' as const, kind: 'rect' as const, w: 60, h: 40, r: 10, label: '顶部孔' };
+    enc.cutouts = [{ ...base, uv: [0, 0] }];
+    const a = unfoldParts(enc, effectiveCutouts(enc))[0].holes;
+    enc.cutouts = [{ ...base, uv: [-60, 30] }];
+    const b = unfoldParts(enc, effectiveCutouts(enc))[0].holes;
+    expect(a.length).toBeGreaterThan(0);
+    expect(b.length).toBe(a.length);
+    // 孔心偏移 60/30 后，展开图上孔环整体平移（说明 uv 真的驱动了打孔位置）
+    const ca = a[0].reduce((s2, p) => [s2[0] + p[0] / a[0].length, s2[1] + p[1] / a[0].length], [0, 0]);
+    const cb = b[0].reduce((s2, p) => [s2[0] + p[0] / b[0].length, s2[1] + p[1] / b[0].length], [0, 0]);
+    expect(Math.abs(cb[0] - ca[0]) + Math.abs(cb[1] - ca[1])).toBeGreaterThan(30);
   });
 });

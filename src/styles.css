@@ -728,7 +728,13 @@ input[type='range']:focus-visible { outline: none; }
 .cut-label { color: var(--t3); font-size: 10px; }
 
 /* 预设 */
-.preset-bar { display: flex; flex-direction: column; gap: 6px; }
+.preset-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* 批量按钮要按文字撑开，不能被 .mini 的 20px 定宽压成竖排 */
+.preset-bar .mini { width: auto; height: 22px; padding: 0 8px; border: 1px solid var(--line); white-space: nowrap; font-size: 10.5px; }
+.preset-bar .preset-bar-label { flex: 0 0 auto; }
+/* 预设行里的「应用 / ×」同理：按文字撑开、不换行 */
+.preset-row .mini { width: auto; height: 20px; padding: 0 7px; white-space: nowrap; font-size: 10px; border: 1px solid var(--line-soft); }
+.preset-row .mini.del { border-color: transparent; padding: 0 5px; }
 .preset-bar-label { font-size: 10px; color: var(--t4); letter-spacing: 0.05em; }
 .preset-list { display: flex; flex-direction: column; gap: 4px; max-height: 210px; overflow-y: auto; }
 .preset-group { font-size: 10px; color: var(--t4); padding: 4px 0 1px; }
@@ -1005,3 +1011,24 @@ input[type='range']:focus-visible { outline: none; }
 .mini-table td.best { color: var(--ok, #4fb477); font-weight: 600; background: rgba(79, 180, 119, 0.09); }
 .btn:disabled { opacity: 0.42; cursor: not-allowed; }
 .btn:disabled:hover { border-color: var(--line-strong); background: transparent; }
+
+/* ───────────── v1.5：开孔卡片（尺寸 + 板面位置 u/v） ───────────── */
+.cut-card {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 5px 6px 6px; width: 100%;
+  background: var(--s2); border: 1px solid var(--line-soft); border-radius: var(--r);
+}
+.cut-card .cut-row { background: transparent; border: none; padding: 0; border-radius: 0; gap: 6px; }
+.cut-card .cut-row:first-child { border-bottom: 1px dashed var(--line-soft); padding-bottom: 4px; }
+.cut-card .cut-label { flex: 1; min-width: 0; }
+.cut-num {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 10px; color: var(--t4);
+}
+.cut-num .mini-inp { width: 46px; }
+.mini.wide {
+  width: auto; height: 22px; padding: 0 7px; border-radius: 5px;
+  border-color: var(--line); color: var(--t3); font-size: 10px; white-space: nowrap;
+}
+.mini.wide:hover { border-color: var(--accent-line); color: #b9d2ff; background: var(--accent-weak); }
+/* 开孔手柄在 3D 里是蓝色描边框，hover 提示可拖 */

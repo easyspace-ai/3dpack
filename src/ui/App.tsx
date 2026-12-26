@@ -92,6 +92,12 @@ export function App(): React.ReactElement {
         // 手拖过就退出自动贴壁，记住这次选的壁与偏移
         useStore.getState().setBms({ auto: false, panel: patch.panel, uv: patch.uv }, '拖动保护板');
       },
+      onPanelDrag: (phase, patch) => {
+        if (phase !== 'commit' || !patch) return;
+        const st = useStore.getState();
+        if (patch.kind === 'cut') st.updateCutout(patch.id, { uv: patch.uv }, '移动开孔');
+        else st.updatePart(patch.id, { uv: patch.uv }, '移动元器件');
+      },
       onHint: (s) => {
         if (lastHint.current === s) return;
         lastHint.current = s;
@@ -242,6 +248,8 @@ export function App(): React.ReactElement {
         return;
       }
       if (ev.key === 'Escape') {
+        // 拖动中按 Esc：只取消这次拖动，位置回退，不动文档
+        if (vpRef.current?.cancelPanelDrag()) return;
         const st = useStore.getState();
         st.setMode('select');
         st.setWireFrom(null);

@@ -41,7 +41,7 @@ export interface Store {
   setClearance: (patch: Partial<Enclosure['clearance']>) => void;
   setShell: (patch: Partial<Enclosure['shell']>) => void;
   addCutout: (panel: Enclosure['cutouts'][number]['panel']) => void;
-  updateCutout: (id: string, patch: Partial<Enclosure['cutouts'][number]>) => void;
+  updateCutout: (id: string, patch: Partial<Enclosure['cutouts'][number]>, label?: string) => void;
   removeCutout: (id: string) => void;
   autoFit: () => void;
   setBend: (patch: Partial<Enclosure['bend']>) => void;
@@ -56,7 +56,7 @@ export interface Store {
 
   // 元器件
   addPart: (kind: PartKind, panel?: Part['panel']) => void;
-  updatePart: (id: string, patch: Partial<Part>) => void;
+  updatePart: (id: string, patch: Partial<Part>, label?: string) => void;
   removePart: (id: string) => void;
 
   // 视图
@@ -334,10 +334,10 @@ export const useStore = create<Store>()(
         label: `开孔 ${n}`,
       });
     }, '新增开孔'),
-    updateCutout: (id, patch) => get().commit((d) => {
+    updateCutout: (id, patch, label) => get().commit((d) => {
       const c = d.enclosure.cutouts.find((x) => x.id === id);
       if (c) Object.assign(c, patch);
-    }),
+    }, label ?? '修改开孔'),
     removeCutout: (id) => get().commit((d) => {
       d.enclosure.cutouts = d.enclosure.cutouts.filter((c) => c.id !== id);
     }, '删除开孔'),
@@ -419,10 +419,10 @@ export const useStore = create<Store>()(
       p.uv = [Math.round(u + p.size[0] / 2), Math.round(row)];
       d.enclosure.parts.push(p);
     }, '新增元器件（贴面 + 联动开孔）'),
-    updatePart: (id, patch) => get().commit((d) => {
+    updatePart: (id, patch, label) => get().commit((d) => {
       const p = d.enclosure.parts.find((x) => x.id === id);
       if (p) Object.assign(p, patch);
-    }),
+    }, label ?? '修改元器件'),
     removePart: (id) => get().commit((d) => {
       d.enclosure.parts = d.enclosure.parts.filter((p) => p.id !== id);
       d.enclosure.cutouts = d.enclosure.cutouts.filter((c) => c.partId !== id);
