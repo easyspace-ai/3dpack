@@ -71,6 +71,8 @@ export class Viewport {
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private mats: Mats;
+  private shellSolid = false;
+  private shellOpacity = -1;
   private container: HTMLElement;
   private hooks: ViewportHooks;
 
@@ -283,6 +285,11 @@ export class Viewport {
     fill.position.set(-600, 420, -700);
     this.scene.add(fill);
 
+    // 底部补光：转到箱体下方看底面时，只有顶光会让钣金底面糊成一片黑
+    const under = new THREE.DirectionalLight(0x8fb8ff, 0.5);
+    under.position.set(160, -900, 420);
+    this.scene.add(under);
+
     const grid = new THREE.Mesh(
       new THREE.PlaneGeometry(12000, 12000),
       new THREE.ShaderMaterial({
@@ -376,19 +383,55 @@ export class Viewport {
   /** 显示/隐藏拖箱壁手柄 */
   setWallHandles(v: boolean): void {
     this.showWalls = v;
-    this.wallHandles.visible = v;
+    this.wallHandles.visible = v && !this.shellSolid;
   }
 
   /** 显示/隐藏尺寸标注 */
   setDims(v: boolean): void {
     this.showDims = v;
-    this.dimGroup.visible = v;
+    this.dimGroup.visible = v && !this.shellSolid;
+  }
+
+  /**
+   * 外壳样式：透视（默认，看得到里面）/ 实体（不透明钣金外观，转到底下能看到真实底面）/ 隐藏。
+   * 实体模式必须打开 depthWrite 并把面改成单面，否则半透明外壳不写深度，
+   * 内部电芯会穿过壳面画到前面来。
+   */
+  private applyShellStyle(): void {
+    const sh = this.doc?.enclosure.shell;
+    if (!sh) return;
+    const solid = !!sh.solid;
+    if (this.shellSolid === solid && this.shellOpacity === sh.opacity) return;
+    this.shellSolid = solid;
+    this.shellOpacity = sh.opacity;
+    const m = this.mats.shell;
+    m.transparent = !solid;
+    m.opacity = solid ? 1 : sh.opacity;
+    m.depthWrite = solid;
+    m.side = solid ? THREE.FrontSide : THREE.DoubleSide;
+    m.color.setHex(solid ? 0x93a0ae : C.shell);
+    m.metalness = solid ? 0.72 : 0.55;
+    m.roughness = solid ? 0.3 : 0.36;
+    m.needsUpdate = true;
+    // 实体外观下，亮钣金上的深色描边比浅灰描边清楚得多
+    this.mats.edge.color.setHex(solid ? 0x26323f : 0x3a4a5e);
+    this.mats.edge.opacity = solid ? 0.95 : 0.55;
+    // 实体模式是「看外观」：编辑把手（阵列箭头、拖壁手柄、保护板手柄、开孔框、走线标记）
+    // 全部收起。它们 depthTest 关着，会浮在钣金外面把外观挡成一团。
+    this.overlay.visible = !solid;
+    this.selGroup.visible = !solid;
+    this.issueGroup.visible = !solid;
+    this.guideGroup.visible = !solid;
+    this.measureGroup.visible = !solid;
+    this.wallHandles.visible = solid ? false : this.showWalls && !this.ro;
+    // 内腔尺寸标注在外观模式下会压住钣金，一并收掉
+    this.dimGroup.visible = this.showDims && !solid;
   }
 
   setDoc(doc: Doc, der: Derived): void {
     this.doc = doc;
     this.der = der;
-    this.mats.shell.opacity = doc.enclosure.shell.opacity;
+    this.applyShellStyle();
     this.rebuildSets(der);
     this.rebuildInstances();
     this.rebuildSite();
@@ -945,7 +988,7 @@ export class Viewport {
     label(`内宽 W ${round(W)}`, new THREE.Vector3(0, yBase, wz - off * 0.35));
     label(`内深 D ${round(D)}`, new THREE.Vector3(dx + off * 0.5, yBase, 0));
     label(`内高 H ${round(H)}`, new THREE.Vector3(hx, H / 2, hz));
-    this.dimGroup.visible = this.showDims;
+    this.dimGroup.visible = this.showDims && !this.shellSolid;
   }
 
   private rebuildSite(): void {
@@ -1333,7 +1376,7 @@ export class Viewport {
     mkHandle(2, 1, new THREE.Vector3(0, enc.h / 2, enc.d / 2 + 6));
     mkHandle(2, -1, new THREE.Vector3(0, enc.h / 2, -enc.d / 2 - 6));
     mkHandle(1, 1, new THREE.Vector3(0, enc.h + 6, 0));
-    this.wallHandles.visible = this.showWalls;
+    this.wallHandles.visible = this.showWalls && !this.shellSolid;
   }
 
   private updateGizmo(): void {

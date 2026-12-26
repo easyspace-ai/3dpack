@@ -42,6 +42,26 @@ export function QuickDock(props: {
     return Number.isFinite(n) && n > 0 ? n : fallback;
   };
 
+  // 箱体外观三态：透视（默认，看得到里面的电芯）→ 实体（不透明钣金，转到底下能看真实底面）→ 隐藏
+  const shellMode: 'xray' | 'solid' | 'hidden' = !doc.enclosure.visible
+    ? 'hidden'
+    : doc.enclosure.shell.solid
+      ? 'solid'
+      : 'xray';
+  const shellLabel = shellMode === 'hidden' ? '箱体 · 隐藏' : shellMode === 'solid' ? '箱体 · 实体' : '箱体 · 透视';
+  const cycleShell = (): void => {
+    if (shellMode === 'xray') {
+      st.commit((d) => { d.enclosure.visible = true; d.enclosure.shell.solid = true; }, '箱体切实体');
+      props.onToast('箱体切实体：不透明钣金外观，转到底下能看真实底面');
+    } else if (shellMode === 'solid') {
+      st.setEnc({ visible: false });
+      props.onToast('箱体已隐藏，只剩电芯包');
+    } else {
+      st.commit((d) => { d.enclosure.visible = true; d.enclosure.shell.solid = false; }, '箱体回透视');
+      props.onToast('箱体回透视，能看到里面的排布');
+    }
+  };
+
   const sizes: [string, number, number, number][] = [
     ['480×320×220', 480, 320, 220],
     ['580×380×240', 580, 380, 240],
@@ -70,8 +90,8 @@ export function QuickDock(props: {
             ))}
           </div>
           <div className="dock-row">
-            <button type="button" className={`dock-tg${doc.enclosure.visible ? ' on' : ''}`} onClick={() => set({ visible: !doc.enclosure.visible })}>
-              {doc.enclosure.visible ? '隐藏仓' : '显示仓'}
+            <button type="button" className={`dock-tg${shellMode !== 'hidden' ? ' on' : ''}`} onClick={cycleShell}>
+              {shellLabel}
             </button>
             <button type="button" className="dock-btn" onClick={() => { st.autoFit(); props.onToast('已按电芯包重算内腔'); }}>按包贴合</button>
             <button type="button" className="dock-btn" onClick={props.onOpenWorkstation}>展开工作站</button>
@@ -112,7 +132,9 @@ export function QuickDock(props: {
       {tab === 'view' ? (
         <div className="dock-body">
           <div className="dock-toggles">
-            <button type="button" className={`dock-tg${doc.enclosure.visible ? ' on' : ''}`} onClick={() => set({ visible: !doc.enclosure.visible })}>箱体</button>
+            <button type="button" className={`dock-tg${shellMode !== 'hidden' ? ' on' : ''}`} onClick={cycleShell}>
+              {shellMode === 'hidden' ? '箱体' : shellMode === 'solid' ? '实体' : '透视'}
+            </button>
             <button type="button" className={`dock-tg${doc.view.showNumbers ? ' on' : ''}`} onClick={() => st.setView({ showNumbers: !doc.view.showNumbers })}>编号</button>
             <button type="button" className={`dock-tg${doc.view.showBars ? ' on' : ''}`} onClick={() => st.setView({ showBars: !doc.view.showBars })}>铜排</button>
             <button type="button" className={`dock-tg${pack.cover.enabled ? ' on' : ''}`} onClick={() => st.commit((d) => { const p = activePack(d); p.cover.enabled = !p.cover.enabled; })}>上盖</button>
