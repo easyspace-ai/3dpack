@@ -430,6 +430,34 @@ button { cursor: pointer; }
 }
 .panel-tg:hover { color: var(--t1); border-color: var(--accent-line); background: #1a2230; }
 .sheet-grip { display: none; }
+
+/* 收到分享方案：顶部横幅，先问再打开，不动正在编辑的工程 */
+.share-bar {
+  position: fixed; left: 50%; top: 52px; transform: translateX(-50%); z-index: 60;
+  display: flex; align-items: center; gap: 8px;
+  height: 36px; padding: 0 8px 0 12px; border-radius: 999px;
+  background: rgba(16, 22, 30, 0.96); border: 1px solid rgba(74, 158, 255, 0.45);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55); backdrop-filter: blur(10px);
+  font-size: 11.5px; color: var(--t2); max-width: calc(100vw - 24px);
+}
+.share-bar .sb-ico { color: var(--accent); font-size: 13px; }
+.share-bar b { color: var(--t1); font-weight: 600; }
+.share-bar .sb-nm {
+  max-width: 220px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  color: #9fc6ef;
+}
+.share-bar button { height: 24px; padding: 0 11px; border-radius: 999px; font-size: 11px; cursor: pointer; }
+.share-bar .sb-go { border: 1px solid var(--accent-line); background: #2f6fd0; color: #fff; }
+.share-bar .sb-go:hover { background: #3a80e8; }
+.share-bar .sb-no { border: 1px solid var(--line-strong); background: transparent; color: var(--t3); }
+.share-bar .sb-no:hover { color: var(--t1); border-color: var(--accent-line); }
+.share-bar.out { gap: 6px; padding-left: 12px; }
+.share-bar .sb-inp {
+  width: min(46vw, 420px); height: 24px; padding: 0 8px; border-radius: 6px;
+  border: 1px solid var(--line-strong); background: #0d1319; color: #9fc6ef;
+  font-size: 10.5px; font-family: ui-monospace, monospace;
+}
+.share-bar .sb-inp:focus { outline: none; border-color: var(--accent-line); }
 .stage:not(.compact) .panel-tg { display: none; }
 
 /* 视角左右切换 + 帮助：底部右侧一组 */

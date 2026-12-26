@@ -1371,3 +1371,46 @@ describe('接线示意图', () => {
     ).toThrow();
   });
 });
+
+/* ───────── v3.4 方案分享链接 ───────── */
+import { fromB64Url, packShare, readShareHash, shareHref, shareTooLong, toB64Url, unpackShare } from '../../io/shareLink';
+
+describe('v3.4 方案分享链接', () => {
+  it('base64url 往返保留二进制', () => {
+    const src = new Uint8Array([0, 1, 2, 250, 251, 252, 253, 254, 255]);
+    const back = fromB64Url(toB64Url(src));
+    expect([...back]).toEqual([...src]);
+    expect(toB64Url(src)).not.toMatch(/[+/=]/);
+  });
+
+  it('工程 JSON 压缩后能解回原文', async () => {
+    const json = JSON.stringify({ name: '分享测试', packs: [{ name: 'A', cells: Array.from({ length: 12 }, (_, i) => ({ pos: [i, 0, 0] })) }] });
+    const payload = await packShare(json);
+    expect(payload.length).toBeLessThan(json.length);
+    expect(await unpackShare(payload)).toBe(json);
+  });
+
+  it('无压缩环境退化成原文也能解', async () => {
+    const json = '{"name":"raw"}';
+    const payload = await packShare(json);
+    expect(payload.startsWith('L1.') || payload.startsWith('R1.')).toBe(true);
+    expect(await unpackShare(payload)).toBe(json);
+  });
+
+  it('链接拼装与 hash 读取', () => {
+    const href = shareHref('https://x.y/3dpack/?v=1#p=old', 'L1.abc');
+    expect(href).toBe('https://x.y/3dpack/?v=1#p=L1.abc');
+    expect(readShareHash('#p=L1.abc')).toBe('L1.abc');
+    expect(readShareHash('#p=')).toBeNull();
+    expect(readShareHash('#other=1')).toBeNull();
+  });
+
+  it('坏数据抛错而不是静默', async () => {
+    await expect(unpackShare('XX')).rejects.toThrow('不完整');
+  });
+
+  it('超长判定', () => {
+    expect(shareTooLong('a'.repeat(24001))).toBe(true);
+    expect(shareTooLong('a'.repeat(100))).toBe(false);
+  });
+});

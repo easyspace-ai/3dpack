@@ -19,6 +19,7 @@ import { CommandPalette } from './CommandPalette';
 import type { Cmd } from './commands';
 import { buildInspection } from '../domain/inspect';
 import { download, downloadBlob, fromProject, toProject } from '../io/project';
+import { copyText, packShare, readShareHash, shareHref, shareTooLong, unpackShare } from '../io/shareLink';
 import { makeZip } from '../io/zip';
 import { barsToSvg } from '../io/svg';
 import { wiringSvg } from '../io/wiringSheet';
@@ -83,11 +84,36 @@ export function App(): React.ReactElement {
   const [exportOpen, setExportOpen] = React.useState(false);
   const viewRef = React.useRef<'iso' | 'front' | 'top' | 'bottom' | 'right'>('iso');
   const [savedAt, setSavedAt] = React.useState<number | null>(null);
+  /** 从分享链接进来的方案（等用户点「打开」） */
+  const [shared, setShared] = React.useState<{ payload: string; name: string } | null>(null);
+  /** 剪贴板不可用时的兜底：把链接摊在顶部让人手选 */
+  const [shareOut, setShareOut] = React.useState<string | null>(null);
   const [, setViewTick] = React.useState(0);
 
   const say = React.useCallback((s: string) => {
     setToast(s);
     window.setTimeout(() => setToast((cur) => (cur === s ? '' : cur)), 2400);
+  }, []);
+
+  // 从分享链接进来：解出方案名，等用户确认再打开（不覆盖正在编辑的工程）
+  React.useEffect(() => {
+    const p = readShareHash(window.location.hash);
+    if (!p) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const json = await unpackShare(p);
+        const d = fromProject(json);
+        if (alive) setShared({ payload: p, name: d.name || '未命名项目' });
+      } catch {
+        if (alive) say('链接里的方案读不出来，可能要对方重发');
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+    // 只跑一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // 首帧后移除骨架屏（index.html 里内联的那块）
@@ -561,6 +587,7 @@ export function App(): React.ReactElement {
     if (kind === 'kit') onExportKit();
     else if (kind === 'wiring') onExportWiring();
     else if (kind === 'json') onSave();
+    else if (kind === 'link') onShare();
     else if (kind === 'dxf') onExportDxf();
     else if (kind === 'bom') onExportBom();
     else if (kind === 'parts') onExportParts();
@@ -571,6 +598,46 @@ export function App(): React.ReactElement {
     download(`${doc.name || 'pack'}.packproj.json`, toProject(doc), 'application/json');
     setSavedAt(Date.now());
     say('项目已保存到本地');
+  };
+
+  /** 分享链接：整套方案压进网址，复制一条就能发出去 */
+  const onShare = (): void => {
+    void (async () => {
+      try {
+        const payload = await packShare(toProject(doc));
+        if (shareTooLong(payload)) {
+          say(`方案太大（${Math.round(payload.length / 1024)} KB），建议发 .packproj.json 或出车间包`);
+          return;
+        }
+        const href = shareHref(window.location.href, payload);
+        const ok = await copyText(href);
+        if (ok) say(`分享链接已复制 · ${Math.round(href.length / 1000)} KB 级，微信/飞书直接发`);
+        else {
+          setShareOut(href);
+          say('复制被浏览器拦了，链接已摊在顶部，手动全选复制');
+        }
+      } catch (e) {
+        say(`生成分享链接失败：${(e as Error).message}`);
+      }
+    })();
+  };
+
+  /** 打开分享链接里的方案（替换当前工程，会被草稿自动记一份） */
+  const onOpenShared = (): void => {
+    const p = shared?.payload;
+    if (!p) return;
+    void (async () => {
+      try {
+        const d = fromProject(await unpackShare(p));
+        useStore.getState().replaceDoc(d);
+        setShared(null);
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        say(`已打开分享的「${d.name}」`);
+        window.setTimeout(() => vpRef.current?.fitView(), 120);
+      } catch (e) {
+        say(`打开失败：${(e as Error).message}`);
+      }
+    })();
   };
 
   const onOpenFile = (f: File): void => {
@@ -743,7 +810,7 @@ export function App(): React.ReactElement {
       { id: 'f-proj', group: '文件', title: '工程库（本机多方案）', kw: '存档 切换 我的工程', run: () => setProjOpen(true) },
       { id: 'c-insp', group: '检查', title: '体检（全部检查项）', kw: '自检 干涉 余量 压降', run: () => setInspOpen(true) },
     ];
-  }, [undo, redo, deleteSelected, onExportKit, onExportWiring, onExportReport, onSave]);
+  }, [undo, redo, deleteSelected, onExportKit, onExportWiring, onExportReport, onSave, onShare]);
 
   const viewBtns = [
     { k: 'iso', label: '等轴' },
@@ -755,6 +822,31 @@ export function App(): React.ReactElement {
 
   return (
     <div className={`app${immersive ? ' immersive' : ''}`}>
+      {shareOut ? (
+        <div className="share-bar out" role="status">
+          <b>分享链接</b>
+          <input className="sb-inp" readOnly value={shareOut} onFocus={(e) => e.currentTarget.select()} />
+          <button type="button" className="sb-no" onClick={() => setShareOut(null)}>关闭</button>
+        </div>
+      ) : null}
+      {shared ? (
+        <div className="share-bar" role="status">
+          <span className="sb-ico">⇢</span>
+          <b>收到分享方案</b>
+          <span className="sb-nm" title={shared.name}>{shared.name}</span>
+          <button type="button" className="sb-go" onClick={onOpenShared}>打开</button>
+          <button
+            type="button"
+            className="sb-no"
+            onClick={() => {
+              setShared(null);
+              window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            }}
+          >
+            忽略
+          </button>
+        </div>
+      ) : null}
       <header className="top">
         <div className="brand">
           <span className="logo" />

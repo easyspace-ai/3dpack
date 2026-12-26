@@ -1978,3 +1978,37 @@ v2.2 的「汇流排 1:1 纸样」是**剪刀用的**：毫米原值、切块分
 - `tsc` / `vitest 101 passed` / `build` / `verify:step 5/5` 全绿。
 - 截图：`docs/shots/ui-v33-mobile.png`（收起态）、`docs/shots/ui-v33-sheet-full.png`（近全屏）。
 - 场景脚本：`scripts/scenarios/s-mobile.mjs`、`s-mobile2.mjs`。
+
+---
+
+## 49 v3.4 方案分享链接（把整套方案压进一条网址）
+
+### 49.1 为什么
+工程库（v2.8）存在本机 IndexedDB 里，换台电脑就没了；`.packproj.json` 要传文件，微信里还常被当成「未知文件」拦一下。车间沟通最常见的一句是「你把方案发我看看」——最省事的形态是一条网址。
+
+所以：**整套工程 → 压进 URL 的 hash 片段**。发链接 = 发方案，对方点开就是同一套排布，不用注册、不过服务器、数据不出设备。
+
+### 49.2 编码（`src/io/shareLink.ts`）
+- `packShare(json)`：JSON → UTF-8 → `CompressionStream('deflate-raw')` → base64url（`+ / =` 换成 `- _` 去尾）。前缀 `L1.`。
+- 浏览器不支持压缩（老 Safari）→ 退化成原文 base64url，前缀 `R1.`；解端两种前缀都认，因此不存在「我这儿能生成、他那儿打不开」。
+- `unpackShare(payload)`：反解，前缀不认识直接抛「链接里的方案数据不完整」，不静默失败。
+- `shareHref(current, payload)`：砍掉原 hash 拼 `#p=`；`readShareHash(hash)` 取回 `p=` 之后的部分。
+- `copyText`：先 `navigator.clipboard.writeText`，被拦时退 `textarea + execCommand`；两条都失败由 UI 兜底成可选中输入框，**不用 `window.prompt`**（会阻塞页面、也不好看）。
+- `shareTooLong(payload)`：超过 24 KB 就别发链接了，直接劝用 `.packproj.json` 或出车间包。
+
+### 49.3 交互
+- 导出面板新增「分享链接（复制即发）」；命令面板新增 `f-share`（kw `url 微信 飞书 发人`）。
+- 复制成功：底部提示「分享链接已复制」；失败：顶部摊一条只读输入框（`.share-bar.out`），聚焦自动全选。
+- 对方打开带 `#p=` 的链接：**先不覆盖**当前工程，顶部飘一条「⇢ 收到分享方案 · <方案名> · 打开 / 忽略」；点「打开」才 `replaceDoc` + `fitView`，并把 hash 从地址栏清掉（`history.replaceState`）；点「忽略」同样清 hash，什么都不动。
+- 只跑一次的解码在挂载时的 `useEffect` 里，失败只提示「链接里的方案读不出来，可能要对方重发」，不影响正常打开。
+
+### 49.4 实测（CDP）
+改名成「分享测试 16S2P」后生成链接：
+- 链接总长 **3110** 字符（其中方案片段约 3.1 KB，原 JSON 压缩后约为原文 1/3）；
+- headless 里剪贴板被拦，走了兜底路径：顶部输入框 `outLen=3130`，链接头 `…L1.7Zxbj9…`；
+- `Page.navigate` 到 `?peer=1#p=…`（换 query 逼一次完整加载，只改 hash 不会重跑脚本）→ 横幅「⇢ 收到分享方案 分享测试 16S2P 打开 忽略」；
+- 点「打开」→ 横幅消失、`location.hash` 清空、顶栏工程名变回「分享测试 16S2P」、HUD `12S1P 38.4V 280Ah 10.75kWh` 正常，toast「已打开分享的『分享测试 16S2P』」。
+
+- `vitest` +6 → **107 passed**（base64url 二进制往返 / 压缩后能解回原文且更短 / 前缀两种都认 / 链接拼装与 hash 读取 / 坏数据抛错 / 超长判定）。
+- `tsc` / `build` / `verify:step 5/5` 全绿。
+- 截图：`docs/shots/ui-v34-share-out.png`、`docs/shots/ui-v34-share-in.png`；场景 `scripts/scenarios/s-share.mjs`。

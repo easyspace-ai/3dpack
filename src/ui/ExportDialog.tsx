@@ -2,7 +2,7 @@ import React from 'react';
 import type { Viewport } from '../view/Viewport';
 import { Button } from './fields';
 
-export type ExportKind = 'kit' | 'json' | 'dxf' | 'bom' | 'stl' | 'glb' | 'parts' | 'report' | 'wiring';
+export type ExportKind = 'kit' | 'json' | 'link' | 'dxf' | 'bom' | 'stl' | 'glb' | 'parts' | 'report' | 'wiring';
 
 /**
  * 导出面板：工程 / 展开图 / BOM / 三角网格。
@@ -55,6 +55,7 @@ export function ExportDialog(props: {
       sub: '一次全出：工程报告 + 展开图 DXF + 汇流排纸样 + 分件 STL + BOM + 工程 JSON + 说明，直接发车间',
     },
     { k: 'json', title: '工程文件 .json', sub: '含全部参数，可再导入继续编辑' },
+    { k: 'link', title: '分享链接（复制即发）', sub: '整个方案压进网址，微信/飞书发一条，对方打开就是这套方案' },
     { k: 'dxf', title: '展开图 .dxf', sub: '箱体折弯展开 + 电芯参考线，给钣金/激光' },
     { k: 'bom', title: 'BOM .csv', sub: '电芯 / 汇流排 / 结构件清单' },
     { k: 'stl', title: '模型 .stl', sub: '电芯 + 箱体三角网格，可进任意 CAD' },
