@@ -2340,3 +2340,41 @@ v3.4 的分享链接已经把整个方案压进 URL（`#p=L1.…`），对方打
 
 - `vitest` +9 → **154 passed**（投影出方孔 / L 形凹角贴合 / 余量外扩 / uv 往返 / 最近面判定 / 孔心 / 清除标记 / 多边形进展开图）。
 - `tsc` / `build` / `verify:stepwrite` 绿；场景 `scripts/scenarios/s-refcut.mjs`、`s-refcut2.mjs`；截图 `docs/shots/ui-v43-refcut-front.png`；新增样例 `public/samples/door-panel.obj`。
+
+## 59. v4.4 前门操控件：仪表屏、急停、空开、充电座不再是一块彩色方块
+
+**视频里最"像产品"的一段**：CELLFORGE 那个箱子的前门上有绿色数码仪表屏（`LiFePO4 51.2V 200Ah`）、红色急停、黄黑警示贴、黑色充电座、空开。之前我们这边「元器件」功能是全的（贴面、u/v、尺寸、联动开孔、3D 里拖动都通），但渲染就是一块彩色 Box——颜色区分而已，看不出是屏还是插头。这次补的是**外观**，不是功能。
+
+**做法：几何体 + 程序化贴图拼，不引入任何外部模型**
+
+`src/view/partLook.ts` 的 `buildPartLook(part, ctx)` 返回一个局部坐标 Group（面板外表面 z=0，+z 朝箱外，x=u，y=v，单位 mm），8 种件各有造型：
+
+| kind | 造型 |
+|---|---|
+| `display` 显示屏 | 银边外框 + 深色 bezel + 发光屏（CanvasTexture：绿色点阵网格、`12S1P`、`280Ah`、大字电压、`PACKFORGE · BMS`）+ 屏下三颗蓝色功能键 |
+| `switch` 急停 | 黄色底盘 + 银环 + 红蘑菇头（压扁半球）+ 深红内环 |
+| `breaker` 空开 | 白灰外壳 + 面板分缝 + 黑色拨杆（倾斜 12.6°）+ `C63` 铭牌（贴图）+ 两颗螺钉 |
+| `charge` 充电座（新） | 黑圆座 + 内盘 + 银环 + 2 大 3 小插针 |
+| `connector` 高压接插件 | 金属法兰 + 两个黑色插套 + 四角螺栓 |
+| `valve` 泄压阀 | 银盘 + 凸台 + 四孔 + 密封环 |
+| `fuse` 熔断器 | 黄色本体 + 两端金属接线柱 |
+| `label` 警示贴（新） | 黄黑斜条 + 「高压危险」白底黑字贴片，**默认不联动开孔**（`cut=false`） |
+
+**屏上的字取自真实数据**：`rebuildParts` 把 `der.elec` 的电压 / 容量 / 串并传进 `PartLookCtx`，所以屏上显示的是当前方案的数字，改了电芯型号或串并，屏上跟着变；空方案显示 `—`，不编数字。
+
+**一键摆位**：右面板「元器件」多了一个「前门套件」按钮（`store.addFrontKit()`），按当前前门尺寸分两排摆好——上排急停 / 显示屏 / 空开，下排警示贴 / 充电座；已经有的件跳过，不会重复加。
+
+**性能与清理**：材质按「颜色 + 金属度 + 粗糙度」缓存复用，贴图按内容 key 缓存（同一块屏不会重复建 canvas）；几何体每次重建（`rebuildParts` 会遍历 dispose 掉旧 geometry），材质不 dispose 以免打断共享。零件从单个 Mesh 变成 Group，`pickPart` 改为递归拾取、`userData.partId` 打到每个子 mesh 上，所以 3D 里拖元器件、Esc 取消都照旧。
+
+**验证**
+
+| 场景 | 结果 |
+|---|---|
+| 默认工程 → 设计页 → 点「前门套件」 | 新增 4 件（默认工程原本已有一件显示屏，跳过），屏上显示 `12S1P / 280Ah / 38.4V`，急停/空开/充电座/警示贴就位，不互相压字 |
+| 再点一次 | 提示「前门套件已齐，没有重复加」 |
+| 前视图 / 等轴视图 | 见 `docs/shots/ui-v44-front-kit.png`、`ui-v44-front-kit-iso.png` |
+| 3D 拖元器件 / Esc 回退（`s-part-drag.mjs`） | 提交位置正常、Esc 回到原位，未因改成 Group 而失效 |
+| 联动开孔 | 屏 110×58、空开 88×62 出矩形孔，急停 ⌀40、充电座 ⌀72 出圆孔，警示贴不开孔（`cut=false`） |
+
+- `vitest` **154 passed**（零件几何不上单测，几何链路由 CDP 场景 `scripts/scenarios/s-frontkit.mjs` 覆盖）。
+- `tsc` / `build` / `verify:stepwrite` 绿。

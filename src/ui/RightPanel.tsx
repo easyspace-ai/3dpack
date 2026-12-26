@@ -17,6 +17,7 @@ import { download, downloadBlob } from '../io/project';
 import { HOLDER_DEFAULT, geomToStl, holderMesh, holderPlate, splitPlate } from '../domain/holder';
 import { makeZip } from '../io/zip';
 import { Button, Num, Row, Section, Sel, Slide, TabCtx, Toggle } from './fields';
+import { Workstation } from './Workstation';
 
 const PANELS: PanelKey[] = ['top', 'bottom', 'left', 'right', 'front', 'back'];
 
@@ -44,6 +45,11 @@ export function RightPanel(props: {
   onPlay: () => void;
   onRecord: () => void;
   onGif: () => void;
+  /** 工作站：打开选型浮层 / 新建型号 */
+  onPickCell?: (entry: 'brand' | 'spec' | 'keyword') => void;
+  onManualCell?: () => void;
+  /** 顶栏点「工作站」时递增，面板收到后切到工作站页 */
+  openWs?: number;
   /** 点某条干涉 → 视口高亮 + 相机跳过去 */
   onIssue: (cellIds: string[]) => void;
   /** 视口显示开关（与顶栏同一份状态） */
@@ -85,7 +91,10 @@ export function RightPanel(props: {
   const tb = compareThickness(pd.pack, pd.barLength, elec, [0.1, 0.15, 0.2, 0.3]);
   const th = pd.pack.barT;
   const hexLayout = (pd.pack.layout ?? 'grid') === 'hex' && type.form === 'cylinder' && Math.abs(type.t - type.w) < 0.8;
-  const [tab, setTab] = React.useState<'param' | 'design' | 'view' | 'data'>('param');
+  const [tab, setTab] = React.useState<'ws' | 'param' | 'design' | 'view' | 'data'>('ws');
+  React.useEffect(() => {
+    if (props.openWs) setTab('ws');
+  }, [props.openWs]);
   const [presetName, setPresetName] = React.useState('');
   const [presetGroup, setPresetGroup] = React.useState('');
   const [presetPick, setPresetPick] = React.useState<PresetField[]>([...ALL_PRESET_FIELDS]);
@@ -104,6 +113,7 @@ export function RightPanel(props: {
   const cutPanel = (panel: PanelKey): Cutout[] => doc.enclosure.cutouts.filter((c) => c.panel === panel);
 
   const TABS = [
+    { k: 'ws', label: '工作站' },
     { k: 'param', label: '参数' },
     { k: 'design', label: '设计' },
     { k: 'view', label: '显示' },
@@ -132,6 +142,19 @@ export function RightPanel(props: {
       </div>
       <TabCtx.Provider value={tab}>
       <div className="scroll">
+      {tab === 'ws' ? (
+        <Workstation
+          der={der}
+          onPreview={props.onPreview}
+          onExportDxf={props.onExportDxf}
+          onRecord={props.onRecord}
+          onGif={props.onGif}
+          onToast={props.onToast}
+          onPickCell={(e) => props.onPickCell?.(e)}
+          onManualCell={() => props.onManualCell?.()}
+          onGotoTab={(t) => setTab(t as typeof tab)}
+        />
+      ) : null}
 
       <Section title="电池包" tab="param" hint={`${doc.packs.length} 个${doc.packs.length > 1 ? '（可分层）' : ''}`}>
         <div className="pack-list">
@@ -599,6 +622,7 @@ export function RightPanel(props: {
           {doc.enclosure.parts.length === 0 ? <div className="empty">还没有元器件</div> : null}
         </div>
         <div className="btn-row wrap">
+          <Button kind="primary" onClick={() => st.addFrontKit()}>前门套件</Button>
           {PART_KINDS.map((k) => (
             <Button key={k} kind="ghost" onClick={() => st.addPart(k as PartKind)}>{PART_SPECS[k].label}+</Button>
           ))}

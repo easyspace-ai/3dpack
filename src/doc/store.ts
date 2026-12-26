@@ -10,6 +10,8 @@ import { buildArrayCells, centerPack, newId, packBBox, pitch, renumber, unionBBo
 import { computeElec } from '../domain/electrical';
 import { bestGrid } from '../domain/layoutFit';
 import { defaultPart } from '../domain/parts';
+import { bmsAutoSpot } from '../domain/bmsPlace';
+import { buildBars } from '../domain/routing';
 
 const clone = <T,>(v: T): T => structuredClone(v);
 
@@ -61,6 +63,8 @@ export interface Store {
 
   // 元器件
   addPart: (kind: PartKind, panel?: Part['panel']) => void;
+  /** 一键把前门操控件（屏/急停/空开/充电座/警示贴）按箱门尺寸摆好 */
+  addFrontKit: () => void;
   updatePart: (id: string, patch: Partial<Part>, label?: string) => void;
   removePart: (id: string) => void;
 
@@ -97,6 +101,18 @@ export interface Store {
   setPackLayout: (layout: 'grid' | 'hex') => void;
   /** Y 向阵列：同包内向上叠层 */
   arrayUp: (n: number) => void;
+  /** XYZ 三向一次排满：X 列 × Y 层 × Z 行 */
+  arrayXYZ: (x: number, y: number, z: number) => void;
+  /** 按「复制 / 追加顺序」重新编号（列表顺序，最近复制的排最后） */
+  renumberByCreate: () => void;
+  /** 清空走线（保留手动连线，可一键恢复） */
+  clearBars: () => void;
+  /** 保护板贴到离总正 / 总负最近的一面 */
+  bmsAutoToLead: () => void;
+  /** 按间距把箱体缩/扩到包外扩 gap（六向统一） */
+  growToGap: (gap: number) => void;
+  /** 上盖板（环氧开孔盖板）加一个矩形开孔 */
+  addCoverHole: (w: number, h: number) => void;
   deleteSelected: () => void;
   flipSelected: () => void;
   rotateSelected: () => void;
@@ -440,6 +456,31 @@ export const useStore = create<Store>()(
       p.uv = [Math.round(u + p.size[0] / 2), Math.round(row)];
       d.enclosure.parts.push(p);
     }, '新增元器件（贴面 + 联动开孔）'),
+    addFrontKit: () => {
+      const now = get().doc.enclosure;
+      const hw = now.w / 2;
+      const hh = now.h / 2;
+      // 上排：急停 / 显示屏 / 空开（互不压字），下排：警示贴 / 充电座
+      const layout: Array<[PartKind, [number, number]]> = [
+        ['switch', [-hw * 0.7, hh * 0.55]],
+        ['display', [0, hh * 0.55]],
+        ['breaker', [hw * 0.65, hh * 0.55]],
+        ['label', [-hw * 0.62, -hh * 0.45]],
+        ['charge', [0, -hh * 0.45]],
+      ];
+      const missing = layout.filter(([k]) => !now.parts.some((p) => p.panel === 'front' && p.kind === k));
+      const hint = missing.length === 0 ? '前门套件已齐，没有重复加' : `前门套件：新增 ${missing.length} 件（屏/急停/空开/充电座/警示贴）`;
+      get().commit((d) => {
+        const enc = d.enclosure;
+        for (const [kind, uv] of layout) {
+          if (enc.parts.some((p) => p.panel === 'front' && p.kind === kind)) continue;
+          const p = defaultPart(kind, newId('pt'));
+          p.panel = 'front';
+          p.uv = [Math.round(uv[0]), Math.round(uv[1])];
+          enc.parts.push(p);
+        }
+      }, hint);
+    },
     updatePart: (id, patch, label) => get().commit((d) => {
       const p = d.enclosure.parts.find((x) => x.id === id);
       if (p) Object.assign(p, patch);
@@ -647,6 +688,95 @@ export const useStore = create<Store>()(
         refit(d);
       }, `向上叠 ${n} 层`);
     },
+    arrayXYZ: (x, y, z) => {
+      const X = Math.max(1, Math.round(x));
+      const Y = Math.max(1, Math.round(y));
+      const Z = Math.max(1, Math.round(z));
+      get().commit((d) => {
+        const p = activePack(d);
+        const type = typeOf(d, p.typeId);
+        relayout(p, type, X, Z, p.gap);
+        if (Y > 1) {
+          const base = p.cells.map((c) => ({ x: c.pos[0], z: c.pos[2], rot: c.rot }));
+          const step = type.h + Math.max(0, p.gap);
+          for (let k = 1; k < Y; k += 1) {
+            for (const b of base) {
+              p.cells.push({
+                id: newId('c'),
+                no: 0,
+                pos: [b.x, k * step, b.z],
+                flipped: false,
+                rot: b.rot,
+              });
+            }
+          }
+        }
+        p.size = [X, Z];
+        renumber(p, type);
+        refit(d);
+      }, `XYZ 阵列 ${X}×${Y}×${Z}（${X * Y * Z} 芯）`);
+    },
+    renumberByCreate: () => get().commit((d) => {
+      const p = activePack(d);
+      const P = Math.max(1, Math.min(p.parallel, Math.max(1, p.cells.length)));
+      const sorted = [...p.cells];
+      const used = new Set<number>();
+      for (const c of sorted) if (c.lockNo) used.add(c.no);
+      let next = 1;
+      sorted.forEach((c, i) => {
+        if (!c.lockNo) {
+          while (used.has(next)) next += 1;
+          c.no = next;
+          used.add(next);
+          next += 1;
+        }
+        c.flipped = p.poleSame ? false : Math.floor(i / P) % 2 === 1;
+      });
+    }, '按复制 / 追加顺序重排编号'),
+    clearBars: () => get().commit((d) => {
+      const p = activePack(d);
+      const { bars } = buildBars(p, typeOf(d, p.typeId));
+      for (const b of bars) if (!p.removedBars.includes(b.id)) p.removedBars.push(b.id);
+    }, '已清空走线（可一键恢复）'),
+    bmsAutoToLead: () => get().commit((d) => {
+      const p = activePack(d);
+      const type = typeOf(d, p.typeId);
+      const { bars } = buildBars(p, type);
+      const spot = bmsAutoSpot(p, type, d.enclosure, bars, p.bms.size);
+      p.bms.panel = spot.panel;
+      p.bms.uv = spot.uv;
+      p.bms.auto = true;
+    }, '保护板贴到离总正 / 总负最近的面'),
+    growToGap: (gap) => get().commit((d) => {
+      const g = Math.max(0, gap);
+      const refs = d.packs.filter((p) => p.visible).map((p) => ({ pack: p, type: typeOf(d, p.typeId) }));
+      if (refs.length === 0) return;
+      const { min, max } = unionBBox(refs);
+      const dx = -((min[0] + max[0]) / 2);
+      const dz = -((min[2] + max[2]) / 2);
+      for (const p of d.packs) {
+        p.origin[0] += dx;
+        p.origin[2] += dz;
+      }
+      d.enclosure.clearance = { left: g, right: g, bottom: g, top: g, front: g, back: g };
+      d.enclosure.w = Math.ceil(max[0] - min[0] + g * 2);
+      d.enclosure.d = Math.ceil(max[2] - min[2] + g * 2);
+      d.enclosure.h = Math.ceil(max[1] - Math.min(0, min[1]) + g * 2);
+    }, `箱体按 ${gap}mm 间距外扩`),
+    addCoverHole: (w, h) => get().commit((d) => {
+      const p = activePack(d);
+      p.cover.enabled = true;
+      d.enclosure.cutouts.push({
+        id: newId('cut'),
+        panel: 'top',
+        kind: 'rect',
+        w: Math.max(1, w),
+        h: Math.max(1, h),
+        r: 0,
+        uv: [0, 0],
+        label: '环氧盖板开孔',
+      });
+    }, '上盖板加开孔（可导出 DXF）'),
     deleteSelected: () => {
       const { selected } = get();
       if (selected.length === 0) return;

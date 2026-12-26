@@ -17,9 +17,11 @@ export const PART_SPECS: Record<PartKind, PartSpec> = {
   valve: { label: '泄压阀', size: [38, 38], depth: 14, hole: 'circle', color: '#c9d3e0' },
   breaker: { label: '断路器', size: [88, 62], depth: 40, hole: 'rect', color: '#9aa7b8' },
   switch: { label: '急停开关', size: [40, 40], depth: 20, hole: 'circle', color: '#e8683f' },
+  charge: { label: '充电插座', size: [72, 72], depth: 22, hole: 'circle', color: '#2f3640' },
+  label: { label: '警示贴', size: [96, 36], depth: 1, hole: 'rect', color: '#f0c020' },
 };
 
-export const PART_KINDS: PartKind[] = ['connector', 'display', 'fuse', 'valve', 'breaker', 'switch'];
+export const PART_KINDS: PartKind[] = ['display', 'switch', 'breaker', 'charge', 'connector', 'valve', 'fuse', 'label'];
 
 export function defaultPart(kind: PartKind, id: string, label?: string): Part {
   const spec = PART_SPECS[kind];
@@ -31,7 +33,8 @@ export function defaultPart(kind: PartKind, id: string, label?: string): Part {
     uv: [0, 0],
     size: [...spec.size] as [number, number],
     depth: spec.depth,
-    cut: true,
+    // 警示贴是贴纸，不切钣金
+    cut: kind !== 'label',
   };
 }
 

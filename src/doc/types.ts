@@ -9,7 +9,7 @@ export type Vec2 = [number, number];
 export type PanelKey = 'top' | 'bottom' | 'left' | 'right' | 'front' | 'back';
 
 /** 仓内可放置的元器件种类 */
-export type PartKind = 'connector' | 'display' | 'fuse' | 'valve' | 'breaker' | 'switch';
+export type PartKind = 'connector' | 'display' | 'fuse' | 'valve' | 'breaker' | 'switch' | 'charge' | 'label';
 
 /** 元器件：贴在箱内某一面上，可自动在面板上开孔 */
 export interface Part {

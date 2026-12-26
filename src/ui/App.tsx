@@ -3,6 +3,7 @@ import { useStore } from '../doc/store';
 import { useDerived, derive } from '../doc/derive';
 import { Viewport, type GizmoDir } from '../view/Viewport';
 import { CellPicker } from './CellPicker';
+import { QuickDock } from './QuickDock';
 import { RightPanel } from './RightPanel';
 import { PreviewDialog } from './PreviewDialog';
 import { TypeDialog } from './TypeDialog';
@@ -78,6 +79,16 @@ export function App(): React.ReactElement {
   const [showPanel, setShowPanel] = React.useState(() => window.innerWidth >= 1180);
   const fitted = React.useRef(false);
   const [typeDlg, setTypeDlg] = React.useState(false);
+  /** 工作站：点四种入口时递增，让选型浮层打开并切到对应方式 */
+  const [pickerReq, setPickerReq] = React.useState<{ n: number; entry: 'brand' | 'spec' | 'keyword' }>({ n: 0, entry: 'brand' });
+  const [dockOpen, setDockOpen] = React.useState(false);
+  const [wsTick, setWsTick] = React.useState(0);
+  const openWorkstation = (): void => {
+    setShowPanel(true);
+    setDockOpen(true);
+    setWsTick((t) => t + 1);
+    setToast('工作站：左侧快设改箱体/阵列，右侧七步走完就能出图');
+  };
   const [immersive, setImmersive] = React.useState(false);
   const [toast, setToast] = React.useState('');
   /** 长任务进度文字（STEP 解析等），非空时画布顶部显示进度条 */
@@ -1183,6 +1194,12 @@ export function App(): React.ReactElement {
           </span>
         </div>
         <div className="spacer" />
+        <button
+          type="button"
+          className={`tb ws-open${dockOpen ? ' on' : ''}`}
+          title="工作站：箱体 → 电芯 → 排布 → 走线 → 合箱 → 出图"
+          onClick={openWorkstation}
+        >工作站</button>
         <div className="seg" role="group" aria-label="视图">
           {viewBtns.map((v) => (
             <button
@@ -1619,11 +1636,19 @@ export function App(): React.ReactElement {
             </span>
           </div>
         </div>
+        <QuickDock
+          der={der}
+          open={dockOpen}
+          onClose={() => setDockOpen(false)}
+          onToast={say}
+          onOpenWorkstation={openWorkstation}
+        />
         <CellPicker
           compact={compact}
           onDragType={(id) => { dragType.current = id; }}
           onCreateType={() => setTypeDlg(true)}
           onToast={say}
+          entryReq={pickerReq}
         />
         <RightPanel
           der={der}
@@ -1644,6 +1669,9 @@ export function App(): React.ReactElement {
           onPlay={() => vpRef.current?.playAssembly()}
           onRecord={onRecord}
           onGif={onGif}
+          openWs={wsTick}
+          onPickCell={(entry) => setPickerReq((r) => ({ n: r.n + 1, entry }))}
+          onManualCell={() => setTypeDlg(true)}
           onIssue={(ids) => {
             vpRef.current?.showIssues(ids);
             if (ids.length > 0) vpRef.current?.focusCells(ids);

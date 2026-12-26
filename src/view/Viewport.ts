@@ -14,6 +14,7 @@ import { cutHalf, cutLoop } from '../domain/cutshape';
 import { snapPanelUV, snapLabel } from '../domain/snap';
 import { mergeAll, plateWithHoles } from '../geo/box';
 import { PART_SPECS } from '../domain/parts';
+import { buildPartLook } from './partLook';
 import { cellFootprint, numberLift, numberShiftZ, pitch, termHalf } from '../domain/layout';
 
 export type GizmoDir = 'x+' | 'x-' | 'z+' | 'z-' | 'y+';
@@ -110,7 +111,6 @@ export class Viewport {
   private issueGroup = new THREE.Group();
   private issueIds = new Set<string>();
   private partsGroup = new THREE.Group();
-  private partMats = new Map<string, THREE.MeshStandardMaterial>();
 
   private cubeScene = new THREE.Scene();
   private cubeCam = new THREE.OrthographicCamera(-1.7, 1.7, 1.7, -1.7, 0.1, 20);
@@ -612,35 +612,36 @@ export class Viewport {
     if (!doc) return;
     const enc = doc.enclosure;
     for (const child of [...this.partsGroup.children]) {
-      const mesh = child as THREE.Mesh;
-      mesh.geometry.dispose();
-      this.partsGroup.remove(mesh);
+      child.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && m.geometry) m.geometry.dispose();
+      });
+      this.partsGroup.remove(child);
     }
     const defs = panelDefs(enc, 0);
     const lift = this.explode * (enc.h * 0.9 + 140);
+    const elec = this.der?.elec;
+    const lookCtx = {
+      volts: elec?.voltage ?? 0,
+      ah: elec?.capacityAh ?? 0,
+      sp: elec && elec.series > 0 ? `${elec.series}S${elec.parallel}P` : '—',
+    };
     for (const p of enc.parts ?? []) {
       const def = defs.find((d) => d.key === p.panel);
       if (!def) continue;
-      const geo = new THREE.BoxGeometry(p.size[0], p.size[1], Math.max(1, p.depth));
-      geo.translate(p.uv[0], p.uv[1], -p.depth / 2);
-      geo.applyMatrix4(def.m);
-      let mat = this.partMats.get(p.kind);
-      if (!mat) {
-        const spec = PART_SPECS[p.kind];
-        mat = new THREE.MeshStandardMaterial({
-          color: new THREE.Color(spec.color),
-          metalness: spec.hole === 'circle' ? 0.6 : 0.35,
-          roughness: 0.45,
-          emissive: new THREE.Color(p.kind === 'display' ? spec.color : '#000000'),
-          emissiveIntensity: p.kind === 'display' ? 0.35 : 0,
-        });
-        this.partMats.set(p.kind, mat);
-      }
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.castShadow = false;
-      mesh.userData.partId = p.id;
-      if (p.panel === 'top') mesh.position.y = lift;
-      this.partsGroup.add(mesh);
+      // 按类型拼实体造型（屏幕/急停/空开/充电座…），比一块彩色方块好认
+      const group = buildPartLook(p, lookCtx);
+      group.traverse((o) => {
+        o.userData.partId = p.id;
+      });
+      group.userData.partId = p.id;
+      group.position.set(p.uv[0], p.uv[1], 0);
+      group.applyMatrix4(def.m);
+      group.traverse((o) => {
+        o.castShadow = false;
+      });
+      if (p.panel === 'top') group.position.y += lift;
+      this.partsGroup.add(group);
     }
   }
 
@@ -784,7 +785,7 @@ export class Viewport {
     if (this.partsGroup.children.length === 0) return null;
     this.partsGroup.updateMatrixWorld(true);
     this.raycaster.setFromCamera(this.ndcAt(clientX, clientY), this.camera);
-    const hits = this.raycaster.intersectObjects(this.partsGroup.children, false);
+    const hits = this.raycaster.intersectObjects(this.partsGroup.children, true);
     for (const h of hits) {
       const id = (h.object as THREE.Mesh).userData.partId;
       if (id) return id as string;
@@ -1111,19 +1112,10 @@ export class Viewport {
         const cx = (bb.min[0] + bb.max[0]) / 2;
         const cz = (bb.min[2] + bb.max[2]) / 2;
         const cy = (bb.min[1] + bb.max[1]) / 2;
-        let panel = bms.panel;
-        if (bms.auto) {
-          const gaps: [typeof panel, number][] = [
-            ['left', Math.abs(cx + enc.w / 2)],
-            ['right', Math.abs(enc.w / 2 - cx)],
-            ['front', Math.abs(cz + enc.d / 2)],
-            ['back', Math.abs(enc.d / 2 - cz)],
-          ];
-          gaps.sort((a, b) => a[1] - b[1]);
-          panel = gaps[0]![0];
-        }
-        // 贴面内偏移（手拖保护板得到的位移）
-        const [u, v] = bms.uv;
+        // 自动贴面：离总正 / 总负引出点最近的一面（domain/bmsPlace）
+        const panel = bms.auto ? pd.bmsSpot.panel : bms.panel;
+        // 贴面内偏移（手拖保护板得到的位移 / 自动就近时的板面居中）
+        const [u, v] = bms.auto ? pd.bmsSpot.uv : bms.uv;
         const isFB = panel === 'front' || panel === 'back';
         const isLR = panel === 'left' || panel === 'right';
         const px2 = isFB ? cx + u : isLR ? cx : cx + u;

@@ -9,6 +9,7 @@ import { aggregateElec, computeElec, elecConsistent } from '../domain/electrical
 import { buildBom } from '../domain/bom';
 import { cutoutOverflow, effectiveCutouts, partHitsBox, partOverflow } from '../domain/parts';
 import { buildBalance, type BalanceResult } from '../domain/balance';
+import { bmsAutoSpot, faceLabel, type BmsSpot } from '../domain/bmsPlace';
 import { useStore } from './store';
 
 /** 接触 / 引出统计（对齐参考工具的右侧结果面板） */
@@ -37,6 +38,8 @@ export interface PackDerived {
   elec: Elec;
   /** 该包上方还有别的包 → 层间隔板生效 */
   stacked: boolean;
+  /** 保护板贴面判定（引出点就近 / 板面偏移） */
+  bmsSpot: BmsSpot;
   /** 保护板到总正/总负的线缆（包局部坐标） */
   cables: CablePath[];
   /** 电压采样线（均衡线）：每颗电芯一根 + 主干 */
@@ -58,24 +61,16 @@ function buildCables(pack: Pack, type: CellType, bars: BarPath[], enc: Enclosure
   const cy = (bb.min[1] + bb.max[1]) / 2;
   const [sw, sh] = pack.bms.size;
   const th = pack.bms.thickness;
-  let panel = pack.bms.panel;
-  if (pack.bms.auto) {
-    const gaps: [typeof panel, number][] = [
-      ['left', Math.abs(cx + enc.w / 2)],
-      ['right', Math.abs(enc.w / 2 - cx)],
-      ['front', Math.abs(cz + enc.d / 2)],
-      ['back', Math.abs(enc.d / 2 - cz)],
-    ];
-    gaps.sort((a, b) => a[1] - b[1]);
-    panel = gaps[0]![0];
-  }
-  // BMS 靠内腔一侧的表面中心
+  const spot = bmsAutoSpot(pack, type, enc, bars, pack.bms.size);
+  const panel = pack.bms.auto ? spot.panel : pack.bms.panel;
+  const uv = pack.bms.auto ? spot.uv : pack.bms.uv;
+  // BMS 靠内腔一侧的板面（含板面内偏移）
   let to: Vec3;
-  if (panel === 'front') to = [cx, cy, enc.d / 2 - th];
-  else if (panel === 'back') to = [cx, cy, -enc.d / 2 + th];
-  else if (panel === 'right') to = [enc.w / 2 - th, cy, cz];
-  else if (panel === 'left') to = [-enc.w / 2 + th, cy, cz];
-  else to = [cx, panel === 'top' ? enc.h - th : th, cz];
+  if (panel === 'front') to = [cx + uv[0], cy + uv[1], enc.d / 2 - th];
+  else if (panel === 'back') to = [cx + uv[0], cy + uv[1], -enc.d / 2 + th];
+  else if (panel === 'right') to = [enc.w / 2 - th, cy + uv[1], cz + uv[0]];
+  else if (panel === 'left') to = [-enc.w / 2 + th, cy + uv[1], cz + uv[0]];
+  else to = [cx + uv[0], panel === 'top' ? enc.h - th : th, cz + uv[1]];
 
   const topY = Math.max(to[1], bb.max[1]);
   const out: CablePath[] = [];
@@ -152,6 +147,7 @@ export function derive(doc: Doc): Derived {
       check: checkTopology(pack, type),
       elec,
       stacked: false,
+      bmsSpot: bmsAutoSpot(pack, type, doc.enclosure, bars, pack.bms.size),
       cables: [],
       balance: { paths: [], length: 0, wires: 0, gauge: 0 },
       clearance: { left: 0, right: 0, front: 0, back: 0, top: 0, bottom: 0 },
