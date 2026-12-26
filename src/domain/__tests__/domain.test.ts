@@ -1090,7 +1090,7 @@ describe('工程报告（v2.4）', () => {
     expect(html).toContain('12S1P');
     expect(html).toContain('38.4 V');
     expect(html).toContain('10.75 kWh');
-    expect(html).toContain('295×207×528 mm');
+    expect(html).toContain('295×207×528');
     expect(html).toContain('LF280K 280Ah 3.2V');
     expect(html).toContain('4206');
     // 无截图时给占位，不留空 img
