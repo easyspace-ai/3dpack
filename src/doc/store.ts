@@ -1043,6 +1043,6 @@ export function packElec(doc: Doc, pack: Pack) {
 }
 
 // 开发环境调试入口：控制台 `__store.getState()` 可看 past/hint（生产构建会被 tree-shake）
-if (import.meta.env.DEV) {
+if (import.meta.env.DEV && typeof window !== 'undefined') {
   (window as unknown as { __store?: typeof useStore }).__store = useStore;
 }
