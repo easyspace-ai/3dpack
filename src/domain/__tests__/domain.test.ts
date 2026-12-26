@@ -1414,3 +1414,69 @@ describe('v3.4 方案分享链接', () => {
     expect(shareTooLong('a'.repeat(100))).toBe(false);
   });
 });
+
+/* ───────── v3.5 本机电芯库 ───────── */
+import { dropType, forgetType, LIB_KEY, LIB_MAX, loadLibrary, mergeLibrary, rememberType, sanitize, typeSig, upsertType } from '../../io/libStore';
+import type { CellType } from '../../doc/types';
+
+const ct = (id: string, model: string, t = 72, w = 174, h = 207): CellType => ({
+  id, form: 'prism', brand: '自定义', model, t, w, h, capAh: 280, volt: 3.2, weight: 5.4,
+  termShape: 'square', termSize: [30, 20], termGap: 80, termLayout: 'same-end', color: '#2f6fd0',
+});
+
+const memStore = () => {
+  const m = new Map<string, string>();
+  return { getItem: (k: string) => (m.has(k) ? m.get(k)! : null), setItem: (k: string, v: string) => void m.set(k, v) };
+};
+
+describe('v3.5 本机电芯库', () => {
+  it('签名按 外形+名字+尺寸 区分', () => {
+    expect(typeSig(ct('a', 'X'))).toBe('prism|X|72|174|207');
+    expect(typeSig(ct('b', 'X', 71))).not.toBe(typeSig(ct('a', 'X')));
+  });
+
+  it('并库不覆盖工程里已有的同款，只补缺的', () => {
+    const cur = [ct('a', 'A'), ct('b', 'B')];
+    const merged = mergeLibrary(cur, [ct('a', 'A'), ct('c', 'C'), ct('d', 'B')]);
+    expect(merged.map((x) => x.id)).toEqual(['a', 'b', 'c']);
+    expect(merged[0]).toBe(cur[0]);
+  });
+
+  it('新加的排前面，同款替换而不是重复', () => {
+    const list = upsertType(upsertType([], ct('a', 'A')), ct('a', 'A', 100));
+    expect(list).toHaveLength(1);
+    expect(list[0].t).toBe(100);
+  });
+
+  it('超过上限只留最近 40 条', () => {
+    let list: CellType[] = [];
+    for (let i = 0; i < LIB_MAX + 5; i++) list = upsertType(list, ct(`i${i}`, `M${i}`));
+    expect(list).toHaveLength(LIB_MAX);
+    expect(list[0].id).toBe(`i${LIB_MAX + 4}`);
+  });
+
+  it('删除按 id，不影响别的', () => {
+    expect(dropType([ct('a', 'A'), ct('b', 'B')], 'a').map((x) => x.id)).toEqual(['b']);
+  });
+
+  it('脏数据被过滤，不会把库读崩', () => {
+    expect(sanitize(null)).toEqual([]);
+    expect(sanitize([{ id: 'a' }, { id: 'b', model: 'B', t: 0, w: 1, h: 1 }, ct('c', 'C')]).map((x) => x.id)).toEqual(['c']);
+  });
+
+  it('记住 → 读回 → 忘掉 的完整链路', () => {
+    const s = memStore();
+    rememberType(ct('a', 'A'), s);
+    rememberType(ct('b', 'B'), s);
+    expect(loadLibrary(s).map((x) => x.id)).toEqual(['b', 'a']);
+    expect(s.getItem(LIB_KEY)).toContain('"B"');
+    forgetType('b', s);
+    expect(loadLibrary(s).map((x) => x.id)).toEqual(['a']);
+  });
+
+  it('坏 JSON 当空库处理', () => {
+    const s = memStore();
+    s.setItem(LIB_KEY, '{oops');
+    expect(loadLibrary(s)).toEqual([]);
+  });
+});

@@ -431,6 +431,17 @@ button { cursor: pointer; }
 .panel-tg:hover { color: var(--t1); border-color: var(--accent-line); background: #1a2230; }
 .sheet-grip { display: none; }
 
+/* 型号卡片右上角的删除（只给自定义型号，hover/聚焦才显形） */
+.lib-cell { position: relative; }
+.lib-del {
+  position: absolute; top: 3px; right: 3px; width: 16px; height: 16px; padding: 0;
+  border-radius: 50%; border: 1px solid var(--line-strong); background: rgba(14, 20, 27, 0.9);
+  color: var(--t3); font-size: 11px; line-height: 14px; text-align: center; cursor: pointer;
+  opacity: 0; transition: opacity 0.12s;
+}
+.lib-cell:hover .lib-del, .lib-del:focus-visible { opacity: 1; }
+.lib-del:hover { color: #ff8892; border-color: #6b3038; background: #2a1418; }
+
 /* 收到分享方案：顶部横幅，先问再打开，不动正在编辑的工程 */
 .share-bar {
   position: fixed; left: 50%; top: 52px; transform: translateX(-50%); z-index: 60;

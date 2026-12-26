@@ -2,6 +2,7 @@ import React from 'react';
 import type { CellType } from '../doc/types';
 import { newId, termSizeOf } from '../domain/layout';
 import { useStore } from '../doc/store';
+import { rememberType } from '../io/libStore';
 import { Button, Num, Row, Sel } from './fields';
 
 const EMPTY: CellType = {
@@ -48,6 +49,8 @@ export function TypeDialog(props: { edit?: CellType; onClose: () => void; onToas
     const type: CellType = { ...t, id: t.id || newId('ct'), builtin: false };
     if (props.edit) updateType(type);
     else addType(type);
+    // 同时存进本机库：换工程 / 打开别人的方案也还在
+    rememberType(type);
     setTypeId(type.id);
     props.onToast(props.edit ? '型号已更新' : `已新增型号 ${type.model}`);
     props.onClose();

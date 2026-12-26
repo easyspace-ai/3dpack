@@ -20,6 +20,7 @@ import type { Cmd } from './commands';
 import { buildInspection } from '../domain/inspect';
 import { download, downloadBlob, fromProject, toProject } from '../io/project';
 import { copyText, packShare, readShareHash, shareHref, shareTooLong, unpackShare } from '../io/shareLink';
+import { loadLibrary } from '../io/libStore';
 import { makeZip } from '../io/zip';
 import { barsToSvg } from '../io/svg';
 import { wiringSvg } from '../io/wiringSheet';
@@ -94,6 +95,18 @@ export function App(): React.ReactElement {
     setToast(s);
     window.setTimeout(() => setToast((cur) => (cur === s ? '' : cur)), 2400);
   }, []);
+
+  /** 把本机存过的自定义型号并进当前工程（换工程后型号不丢） */
+  const mergeMyLibrary = React.useCallback(() => {
+    const mine = loadLibrary();
+    if (mine.length === 0) return;
+    useStore.getState().mergeLibrary(mine);
+  }, []);
+
+  // 首次加载与每次换工程后都并一次
+  React.useEffect(() => {
+    mergeMyLibrary();
+  }, [mergeMyLibrary, doc.packs.length === 0]);
 
   // 从分享链接进来：解出方案名，等用户确认再打开（不覆盖正在编辑的工程）
   React.useEffect(() => {
@@ -630,6 +643,7 @@ export function App(): React.ReactElement {
       try {
         const d = fromProject(await unpackShare(p));
         useStore.getState().replaceDoc(d);
+        mergeMyLibrary();
         setShared(null);
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
         say(`已打开分享的「${d.name}」`);
@@ -646,6 +660,7 @@ export function App(): React.ReactElement {
       try {
         const d = fromProject(String(fr.result));
         useStore.getState().replaceDoc(d);
+        mergeMyLibrary();
         say(`已打开「${d.name}」`);
       } catch (e) {
         say(`打开失败：${(e as Error).message}`);
@@ -1216,6 +1231,7 @@ export function App(): React.ReactElement {
           compact={compact}
           onDragType={(id) => { dragType.current = id; }}
           onCreateType={() => setTypeDlg(true)}
+          onToast={say}
         />
         <RightPanel
           der={der}
@@ -1336,6 +1352,7 @@ export function App(): React.ReactElement {
           onClose={() => setProjOpen(false)}
           onOpen={(d, id) => {
             useStore.getState().replaceDoc(d);
+            mergeMyLibrary();
             setProjId(id);
             setTimeout(() => vpRef.current?.fitView(), 120);
             say(`已打开「${d.name || '未命名'}」`);

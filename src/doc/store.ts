@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { ALL_PRESET_FIELDS, PRESET_FIELD_LABEL, applyEnclosureGroups, applyPackGroups, onlyShellFields, presetFields } from '../domain/preset';
+import { mergeLibrary as mergeLibraryPure } from '../io/libStore';
 import type { CellType, Doc, ElecCheck, Enclosure, ExtBay, Pack, Part, PartKind, PoleRef, Preset, PresetField, Route, ViewState } from './types';
 import { activePack, createDoc, createPack, normalizePack, packOf, typeOf } from './defaults';
 import { autoFitEnclosure, fitCheck } from '../domain/enclosure';
@@ -110,6 +111,8 @@ export interface Store {
   // 电芯库
   addType: (t: CellType) => void;
   updateType: (t: CellType) => void;
+  /** 把本机存过的型号并进当前工程（打开任意工程时用） */
+  mergeLibrary: (types: CellType[]) => void;
   removeType: (id: string) => void;
 
   /** 一键消除干涉：电芯互相重叠 → 加间隙重排；超出箱壁 → 自动扩箱 */
@@ -716,6 +719,13 @@ export const useStore = create<Store>()(
     addType: (t) => get().commit((d) => {
       d.library.push(t);
     }, `新增型号 ${t.model}`),
+    // 并库是自动维护动作：不进撤销栈、不改底部提示
+    mergeLibrary: (types) => set((s) => {
+      const next = mergeLibraryPure(s.doc.library, types);
+      if (next.length === s.doc.library.length) return;
+      s.doc.library = next;
+      s.rev += 1;
+    }),
     updateType: (t) => get().commit((d) => {
       const i = d.library.findIndex((x) => x.id === t.id);
       if (i >= 0) d.library[i] = t;

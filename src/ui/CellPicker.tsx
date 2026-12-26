@@ -2,6 +2,7 @@ import React from 'react';
 import type { CellType } from '../doc/types';
 import { useStore } from '../doc/store';
 import { activePack } from '../doc/defaults';
+import { forgetType } from '../io/libStore';
 
 type Group = 'all' | 'prism' | 'cylinder' | 'pouch' | 'blade';
 
@@ -31,6 +32,7 @@ export function CellPicker(props: {
   compact?: boolean;
   onDragType: (id: string) => void;
   onCreateType: () => void;
+  onToast?: (s: string) => void;
 }): React.ReactElement {
   const library = useStore((s) => s.doc.library);
   const active = useStore((s) => activePack(s.doc).typeId);
@@ -105,25 +107,50 @@ export function CellPicker(props: {
           </div>
           <div className="lib-grid">
             {list.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                className={`lib-card${c.id === active ? ' on' : ''}`}
-                draggable
-                onDragStart={(e) => {
-                  props.onDragType(c.id);
-                  e.dataTransfer.setData('text/plain', c.id);
-                  e.dataTransfer.effectAllowed = 'copy';
-                }}
-                onClick={() => pick(c.id)}
-                title={`${c.brand} ${c.model}｜${c.t}×${c.w}×${c.h} mm`}
-              >
-                <span className="lib-swatch" style={{ background: c.color }} />
-                <span className="lib-name">{c.model}</span>
-                <span className="lib-meta">{c.capAh}Ah</span>
-                <span className="lib-dim">{c.t}×{c.w}×{c.h}</span>
-                {c.builtin === false ? <span className="lib-tag">自定义</span> : null}
-              </button>
+              <div className="lib-cell" key={c.id}>
+                <button
+                  type="button"
+                  className={`lib-card${c.id === active ? ' on' : ''}`}
+                  draggable
+                  onDragStart={(e) => {
+                    props.onDragType(c.id);
+                    e.dataTransfer.setData('text/plain', c.id);
+                    e.dataTransfer.effectAllowed = 'copy';
+                  }}
+                  onClick={() => pick(c.id)}
+                  title={`${c.brand} ${c.model}｜${c.t}×${c.w}×${c.h} mm`}
+                >
+                  <span className="lib-swatch" style={{ background: c.color }} />
+                  <span className="lib-name">{c.model}</span>
+                  <span className="lib-meta">{c.capAh}Ah</span>
+                  <span className="lib-dim">{c.t}×{c.w}×{c.h}</span>
+                  {c.builtin === false ? <span className="lib-tag">自定义</span> : null}
+                </button>
+                {c.builtin === false ? (
+                  <button
+                    type="button"
+                    className="lib-del"
+                    title="从型号库删掉（本机也不再记住）"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const st = useStore.getState();
+                      if (st.doc.packs.some((p) => p.typeId === c.id)) {
+                        props.onToast?.('这个型号正被某个电池包用着，先换掉再删');
+                        return;
+                      }
+                      if (st.doc.library.length <= 1) {
+                        props.onToast?.('至少要留一个型号');
+                        return;
+                      }
+                      st.removeType(c.id);
+                      forgetType(c.id);
+                      props.onToast?.(`已删除型号 ${c.model}`);
+                    }}
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </div>
             ))}
             {list.length === 0 ? <div className="empty">没有匹配的型号</div> : null}
           </div>

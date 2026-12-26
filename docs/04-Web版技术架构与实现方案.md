@@ -2012,3 +2012,35 @@ v2.2 的「汇流排 1:1 纸样」是**剪刀用的**：毫米原值、切块分
 - `vitest` +6 → **107 passed**（base64url 二进制往返 / 压缩后能解回原文且更短 / 前缀两种都认 / 链接拼装与 hash 读取 / 坏数据抛错 / 超长判定）。
 - `tsc` / `build` / `verify:step 5/5` 全绿。
 - 截图：`docs/shots/ui-v34-share-out.png`、`docs/shots/ui-v34-share-in.png`；场景 `scripts/scenarios/s-share.mjs`。
+
+---
+
+## 50 v3.5 本机电芯库（自定义型号跨工程复用）
+
+### 50.1 为什么
+`doc.library` 是跟着工程走的：自己按规格书建好的型号，换一个工程、或者打开同事分享的方案，就一条都不剩，只能重新量尺寸填一遍。而实际工作里常用电芯就那么几款。
+
+### 50.2 做法（`src/io/libStore.ts`）
+- 另存一份到 `localStorage` 的 `packforge.lib.v1`，与工程解耦。
+- `typeSig(t)` = `形态|型号名|t|w|h`，用来判「同一款」；`mergeLibrary(cur, extra)` 同 id 或同签名跳过，**工程里已有的优先，不会被本机库覆盖**。
+- `upsertType` 新的排前面、同款替换不重复；`LIB_MAX = 40` 条封顶，超了丢最旧。
+- `sanitize` 把脏数据（缺 id / 型号名 / 尺寸非正数）逐条剔掉，坏 JSON 当空库——本机库坏了不能把应用带崩。
+- `rememberType` / `forgetType` 分别对应新建（含编辑保存）与删除；`saveLibrary` 的 `setItem` 包 try/catch，配额满也不影响主流程。
+- `Storage` 可注入，单测用内存 Map 跑全链路。
+
+### 50.3 接线
+- `TypeDialog` 保存时 `rememberType(type)`（新建和编辑都记）。
+- `App` 挂载时、打开 JSON、打开工程库、打开分享链接后，都会 `mergeMyLibrary()`。
+- store 新增 `mergeLibrary(types)`，**刻意不进撤销栈、不改底部提示**：这是自动维护，不是用户操作（第一版用了 `commit`，底部一直挂着「合并本机型号库」，还白占一步撤销）。
+- `CellPicker` 型号卡片外层改成 `div.lib-cell` 包一层（button 里不能套 button），自定义型号右上角出 `×`：正被某个包用着 → 提示「先换掉再删」；库里只剩一个 → 提示「至少要留一个型号」；删除同时 `forgetType` 清本机记录。
+
+### 50.4 实测（CDP）
+清掉本机库后新建「测试电芯 T1」：
+- `packforge.lib.v1` 立刻有 1 条，型号条与右下角都变 `测试电芯 T1 280Ah · 72×174×207`，面板「电芯型号」同步；
+- `location.reload()` 后型号仍在网格里（共 27 款，最后一条是它），说明是从本机库并回去的；
+- 直接点 `×` → toast「这个型号正被某个电池包用着，先换掉再删」，本机库仍是 1 条；
+- 换回 LF280K 再点 `×` → toast「已删除型号 测试电芯 T1」，本机库 `n=0`。
+
+- `vitest` +8 → **115 passed**（签名 / 并库不覆盖只补缺 / upsert 去重替换 / 40 条上限 / 按 id 删 / 脏数据过滤 / 记住-读回-忘掉 / 坏 JSON 兜底）。
+- `tsc` / `build` / `verify:step 5/5` 全绿。
+- 截图：`docs/shots/ui-v35-lib.png`；场景 `scripts/scenarios/s-lib.mjs`。
