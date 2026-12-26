@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
-import type { CellType, Doc, ElecCheck, Enclosure, ExtBay, Pack, Part, PartKind, PoleRef, Preset, Route, ViewState } from './types';
+import { ALL_PRESET_FIELDS, PRESET_FIELD_LABEL, applyEnclosureGroups, applyPackGroups, onlyShellFields, presetFields } from '../domain/preset';
+import type { CellType, Doc, ElecCheck, Enclosure, ExtBay, Pack, Part, PartKind, PoleRef, Preset, PresetField, Route, ViewState } from './types';
 import { activePack, createDoc, createPack, normalizePack, packOf, typeOf } from './defaults';
 import { autoFitEnclosure, fitCheck } from '../domain/enclosure';
 import { derive } from './derive';
@@ -110,7 +111,7 @@ export interface Store {
   fixCollisions: () => void;
 
   // 预设
-  savePreset: (name: string, scope?: 'pack' | 'project', group?: string) => void;
+  savePreset: (name: string, scope?: 'pack' | 'project', group?: string, fields?: PresetField[]) => void;
   applyPreset: (id: string) => void;
   removePreset: (id: string) => void;
   /** 批量删除 */
@@ -720,15 +721,17 @@ export const useStore = create<Store>()(
     },
 
     // ── 预设 ──────────────────────────────────
-    savePreset: (name, scope = 'pack', group) => {
+    savePreset: (name, scope = 'pack', group, fields) => {
       const { doc, presets } = get();
       const p = activePack(doc);
+      const picked = fields && fields.length ? fields : ALL_PRESET_FIELDS;
       const preset: Preset = {
         id: newId('ps'),
         name: name || (scope === 'project' ? `${doc.name} 整包预设` : `${p.name} 预设`),
         group: group?.trim() || undefined,
         savedAt: Date.now(),
         scope,
+        fields: picked,
         enclosure: clone(doc.enclosure),
         ...(scope === 'project' ? { packs: clone(doc.packs) } : { pack: clone(p) }),
       };
@@ -736,27 +739,31 @@ export const useStore = create<Store>()(
       savePresets(next);
       set((s) => {
         s.presets = next;
-        s.hint = `已存${scope === 'project' ? '整个项目' : '当前包'}「${preset.name}」`;
+        s.hint = `已存${scope === 'project' ? '整个项目' : '当前包'}「${preset.name}」（${picked.length === ALL_PRESET_FIELDS.length ? '全部参数' : picked.map((f) => PRESET_FIELD_LABEL[f]).join(' / ')}）`;
       });
     },
     applyPreset: (id) => {
       const preset = get().presets.find((p) => p.id === id);
       if (!preset) return;
       get().commit((d) => {
-        if (preset.scope === 'project' && preset.packs?.length) {
-          const packs = clone(preset.packs).map((pk) => normalizePack(pk, typeOf(d, pk.typeId)));
+        const fields = presetFields(preset);
+        // 注意：d 是 immer draft，不能 structuredClone（会 DataCloneError），只能就地改
+        applyEnclosureGroups(d.enclosure, preset.enclosure, fields);
+        if (preset.scope === 'project' && preset.packs?.length && !onlyShellFields(fields)) {
+          const packs = preset.packs.map((pk) => normalizePack(clone(pk), typeOf(d, pk.typeId)));
           d.packs = packs;
           d.activeId = packs[0]!.id;
-          d.enclosure = { ...clone(preset.enclosure), cutouts: d.enclosure.cutouts };
           return;
         }
-        if (!preset.pack) return;
-        const pack = normalizePack(clone(preset.pack), typeOf(d, preset.pack.typeId));
-        const i = d.packs.findIndex((p) => p.id === d.activeId);
-        if (i >= 0) d.packs[i] = pack;
-        else d.packs.push(pack);
-        d.activeId = pack.id;
-        d.enclosure = { ...clone(preset.enclosure), cutouts: d.enclosure.cutouts };
+        if (preset.pack && !onlyShellFields(fields)) {
+          const src = normalizePack(clone(preset.pack), typeOf(d, preset.pack.typeId));
+          const i = d.packs.findIndex((p) => p.id === d.activeId);
+          if (i >= 0) applyPackGroups(d.packs[i]!, src, fields);
+          else {
+            d.packs.push(src);
+            d.activeId = src.id;
+          }
+        }
       }, `应用预设「${preset.name}」`);
     },
     removePreset: (id) => {
@@ -777,14 +784,19 @@ export const useStore = create<Store>()(
       get().commit((d) => {
         let last: string | null = null;
         for (const preset of picked) {
-          if (preset.scope === 'project' && preset.packs?.length) {
-            const packs = clone(preset.packs).map((pk) => normalizePack(pk, typeOf(d, pk.typeId)));
+          const fields = presetFields(preset);
+          if (preset.scope === 'project' && preset.packs?.length && !onlyShellFields(fields)) {
+            const packs = preset.packs.map((pk) => normalizePack(clone(pk), typeOf(d, pk.typeId)));
             d.packs = packs;
-            d.enclosure = { ...clone(preset.enclosure), cutouts: d.enclosure.cutouts };
+            d.enclosure = { ...clone(preset.enclosure) };
             last = packs[packs.length - 1]!.id;
             continue;
           }
-          if (!preset.pack) continue;
+          if (!preset.pack || onlyShellFields(fields)) {
+            // 只含箱体/开孔的预设：批量应用时把它们叠到当前箱体上
+            applyEnclosureGroups(d.enclosure, preset.enclosure, fields);
+            continue;
+          }
           const pack = normalizePack(clone(preset.pack), typeOf(d, preset.pack.typeId));
           d.packs.push(pack);
           last = pack.id;

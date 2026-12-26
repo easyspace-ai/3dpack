@@ -46,6 +46,10 @@ export function App(): React.ReactElement {
   const dragType = React.useRef<string | null>(null);
   const lastHint = React.useRef('');
   const [keysOpen, setKeysOpen] = React.useState(false);
+  /** 板面拖动的「待确认」条：松手后浮在画布底部，确定才落库 */
+  const [dragBar, setDragBar] = React.useState<
+    { kind: 'cut' | 'part'; label: string; uv: [number, number] } | null
+  >(null);
   const [more, setMore] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
   const [exportOpen, setExportOpen] = React.useState(false);
@@ -93,7 +97,22 @@ export function App(): React.ReactElement {
         useStore.getState().setBms({ auto: false, panel: patch.panel, uv: patch.uv }, '拖动保护板');
       },
       onPanelDrag: (phase, patch) => {
-        if (phase !== 'commit' || !patch) return;
+        if (!patch) return;
+        if (phase === 'pending') {
+          const st = useStore.getState();
+          const label =
+            patch.kind === 'cut'
+              ? st.doc.enclosure.cutouts.find((c) => c.id === patch.id)?.label || '开孔'
+              : st.doc.enclosure.parts.find((p) => p.id === patch.id)?.label || '元器件';
+          setDragBar({ kind: patch.kind, label, uv: patch.uv });
+          return;
+        }
+        if (phase === 'cancel') {
+          setDragBar(null);
+          return;
+        }
+        if (phase !== 'commit') return;
+        setDragBar(null);
         const st = useStore.getState();
         if (patch.kind === 'cut') st.updateCutout(patch.id, { uv: patch.uv }, '移动开孔');
         else st.updatePart(patch.id, { uv: patch.uv }, '移动元器件');
@@ -246,6 +265,13 @@ export function App(): React.ReactElement {
         ev.preventDefault();
         deleteSelected();
         return;
+      }
+      if (ev.key === 'Enter') {
+        // 拖动待确认：Enter = 确定
+        if (vpRef.current?.confirmPanelDrag()) {
+          ev.preventDefault();
+          return;
+        }
       }
       if (ev.key === 'Escape') {
         // 拖动中按 Esc：只取消这次拖动，位置回退，不动文档
@@ -656,6 +682,29 @@ export function App(): React.ReactElement {
               </button>
               <button type="button" className="btn" onClick={() => setImportOpen(true)}>导入 STEP</button>
             </div>
+          </div>
+        ) : null}
+        {dragBar ? (
+          <div className="dragbar" role="dialog" aria-label="拖动确认">
+            <span className="dragbar-k">{dragBar.kind === 'cut' ? '开孔' : '元器件'}</span>
+            <span className="dragbar-name">{dragBar.label}</span>
+            <span className="dragbar-uv">
+              u {dragBar.uv[0].toFixed(1)} · v {dragBar.uv[1].toFixed(1)} mm
+            </span>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => vpRef.current?.cancelPanelDrag()}
+            >
+              取消 <kbd>Esc</kbd>
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => vpRef.current?.confirmPanelDrag()}
+            >
+              确定 <kbd>Enter</kbd>
+            </button>
           </div>
         ) : null}
         <div className="hud">

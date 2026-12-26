@@ -1,9 +1,11 @@
+import { snapPanelUV, snapLabel } from '../snap';
 import { describe, expect, it } from 'vitest';
 import { activePack, createDoc, createPack, normalizePack, normalizeType, typeOf } from '../../doc/defaults';
 import { derive } from '../../doc/derive';
 import { buildArrayCells, orderCells, pitch, renumber, packBBox, termHalf, termSizeOf, terminals, unionBBox } from '../layout';
 import { cutoutOverflow, effectiveCutouts, defaultPart } from '../parts';
 import { appendPolyPoint, cutHalf, cutLoop, polyPreset, removePolyPoint, retargetCut, setPolyPoint } from '../cutshape';
+import { ALL_PRESET_FIELDS, applyPackGroups, applyPresetToDoc, onlyShellFields, presetFields } from '../preset';
 import { buildTopology, checkTopology } from '../routing';
 import { aggregateElec, computeElec } from '../electrical';
 import { bays, bendAllowance, cellRefs, fitCheck, unfold, unfoldParts } from '../enclosure';
@@ -827,5 +829,85 @@ describe('v1.3 打印支架 STL / 平台拆分 / ZIP', () => {
     expect(back.h).toBeGreaterThan(0);
     const asPoly = retargetCut(rect as never, 'poly') as { poly: number[][] };
     expect(asPoly.poly.length).toBe(4);
+  });
+  it('预设按参数组应用：只勾「排布」就只换排布，电芯型号/箱体不动', () => {
+    const doc = createDoc();
+    const cur = doc.packs[0]!;
+    const src = JSON.parse(JSON.stringify(cur)) as typeof cur;
+    src.gap = 5;
+    src.cells = src.cells.slice(0, 4);
+    const beforeType = cur.typeId;
+    src.typeId = beforeType === 'eve-280' ? 'catl-302' : 'eve-280';
+    src.parallel = 3;
+    applyPackGroups(cur, src, ['layout']);
+    expect(cur.gap).toBe(5);
+    expect(cur.cells.length).toBe(4);
+    expect(cur.typeId).toBe(beforeType); // 电芯型号不属于「排布」组
+    expect(cur.parallel).toBe(1); // 电池组没勾
+  });
+
+  it('预设：老预设没有 fields 视为全部；勾选子集按顺序保留', () => {
+    expect(presetFields({ id: 'a', name: 'x', savedAt: 0, scope: 'pack', enclosure: createDoc().enclosure })).toEqual(ALL_PRESET_FIELDS);
+    const p = { id: 'b', name: 'y', savedAt: 0, scope: 'pack' as const, enclosure: createDoc().enclosure, fields: ['layout', 'group'] as const };
+    expect(presetFields(p as never)).toEqual(['layout', 'group']);
+    expect(onlyShellFields(['enc', 'parts'])).toBe(true);
+    expect(onlyShellFields(['enc', 'layout'])).toBe(false);
+  });
+
+  it('预设：只含箱体的预设不动包，只改箱体几何', () => {
+    const doc = createDoc();
+    const before = JSON.parse(JSON.stringify(doc.packs[0]!));
+    const preset = {
+      id: 'p', name: '只箱体', savedAt: 0, scope: 'pack' as const, fields: ['enc'] as const,
+      enclosure: { ...JSON.parse(JSON.stringify(doc.enclosure)), w: 999 },
+      pack: JSON.parse(JSON.stringify(doc.packs[0]!)),
+    };
+    const res = applyPresetToDoc(doc, preset as never, (p) => p, (v) => JSON.parse(JSON.stringify(v)));
+    expect(res.enclosure.w).toBe(999);
+    expect(res.packs[0]!.typeId).toBe(before.typeId);
+    expect(res.packs[0]!.cells.length).toBe(before.cells.length);
+  });
+
+  it('预设：全部参数的单包预设会覆盖当前包的型号/并数/排布', () => {
+    const doc = createDoc();
+    const src = JSON.parse(JSON.stringify(doc.packs[0]!));
+    src.typeId = 'eve-280';
+    src.parallel = 2;
+    src.gap = 4;
+    const preset = {
+      id: 'p', name: '全套', savedAt: 0, scope: 'pack' as const,
+      enclosure: JSON.parse(JSON.stringify(doc.enclosure)),
+      pack: src,
+    };
+    const res = applyPresetToDoc(doc, preset as never, (p) => p, (v) => JSON.parse(JSON.stringify(v)));
+    expect(res.packs[0]!.typeId).toBe('eve-280');
+    expect(res.packs[0]!.parallel).toBe(2);
+    expect(res.packs[0]!.gap).toBe(4);
+    expect(res.packs[0]!.id).toBe(doc.activeId); // 不换包 id，撤销/选中都不乱
+  });
+});
+
+
+describe('snap：板面拖动吸附', () => {
+  it('靠近中线 / 板边才吸附，其余位置原样返回', () => {
+    // 面板 200×100，物体半尺寸 10×10 → u 可到 ±90，v 可到 ±40
+    const mid = snapPanelUV(1.5, 2.0, [10, 10], 200, 100, 4);
+    expect(mid.uv, 'u、v 都进阈值内').toEqual([0, 0]);
+    expect(mid.hits).toEqual(['u-center', 'v-center']);
+
+    const free = snapPanelUV(37, 12, [10, 10], 200, 100, 4);
+    expect(free.uv).toEqual([37, 12]);
+    expect(free.hits).toEqual([]);
+
+    const edge = snapPanelUV(88.5, -39, [10, 10], 200, 100, 4);
+    expect(edge.uv[0], '吸到右边界 90').toBeCloseTo(90, 6);
+    expect(edge.uv[1], '吸到下边界 -40').toBeCloseTo(-40, 6);
+    expect(edge.hits).toEqual(['u-max', 'v-min']);
+  });
+
+  it('物体比面板还宽时不会算出反向边界（退化成 0）', () => {
+    const r = snapPanelUV(0, 0, [120, 60], 200, 100, 4);
+    expect(r.uv).toEqual([0, 0]);
+    expect(snapLabel(r.hits)).toBe('水平居中 + 垂直居中');
   });
 });

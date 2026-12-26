@@ -10,6 +10,7 @@ import { barGeometry, cellBoxEdges } from '../geo/bar';
 import { buildShell, panelPlate, panelDefs } from '../geo/shell';
 import { bays } from '../domain/enclosure';
 import { cutHalf, cutLoop } from '../domain/cutshape';
+import { snapPanelUV, snapLabel } from '../domain/snap';
 import { mergeAll, plateWithHoles } from '../geo/box';
 import { PART_SPECS } from '../domain/parts';
 import { cellFootprint, numberLift, numberShiftZ, pitch, termHalf } from '../domain/layout';
@@ -32,7 +33,10 @@ export interface ViewportHooks {
   /** 拖箱壁：begin 存快照 / preview 实时改 / commit 收尾 */
   onWallDrag: (phase: 'begin' | 'preview' | 'commit', patch?: { w?: number; h?: number; d?: number }) => void;
   /** 板面内拖动开孔 / 元器件：commit 给最终 uv（相对面板中心，mm） */
-  onPanelDrag?: (phase: 'begin' | 'commit', patch?: { kind: 'cut' | 'part'; id: string; uv: [number, number] }) => void;
+  onPanelDrag?: (
+    phase: 'begin' | 'pending' | 'commit' | 'cancel',
+    patch?: { kind: 'cut' | 'part'; id: string; uv: [number, number]; snap?: string },
+  ) => void;
 }
 
 type Mode = 'idle' | 'orbit' | 'move' | 'array' | 'box' | 'wall' | 'corner' | 'bms' | 'panel';
@@ -135,6 +139,10 @@ export class Viewport {
     obj: THREE.Object3D;
     grab: [number, number];
   } | null = null;
+  /** 松手后进入「待确认」：位置先在屏幕上停住，等用户点「确定」或按 Enter 才落库 */
+  private panelPending = false;
+  /** 吸附辅助线（拖动中命中中线 / 贴边时亮起） */
+  private guideGroup = new THREE.Group();
   /** 按下时先挂起：真正拖动超过 4px 才开始拖，避免「点一下就把元器件挪走」 */
   private pendingPanel: { kind: 'cut' | 'part'; id: string; key: PanelKey; cx: number; cy: number } | null = null;
   private arrayStepPx = 1;
@@ -238,6 +246,7 @@ export class Viewport {
     this.scene.add(this.wallHandles);
     this.scene.add(this.measureGroup);
     this.scene.add(this.dimGroup);
+    this.scene.add(this.guideGroup);
 
     this.scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x0d1520, 0.3));
 
@@ -606,17 +615,71 @@ export class Viewport {
     }
   }
 
-  /** Esc：取消进行中的板面拖动，位置回到拖动前（不改文档） */
+  /** Esc / 「取消」：放弃这次板面拖动，位置回到拖动前（不改文档） */
   cancelPanelDrag(): boolean {
     const d = this.panelDrag;
     if (!d || this.mode !== 'panel') return false;
     this.panelDrag = null;
+    this.panelPending = false;
     this.mode = 'idle';
     this.controls.enabled = true;
     d.obj.position.copy(d.pos0);
+    this.clearGuides();
     this.hideFloat();
-    this.hooks.onHint('已取消拖动，位置回到原处');
+    this.hooks.onPanelDrag?.('cancel', { kind: d.kind, id: d.id, uv: d.uv0 });
+    this.hooks.onHint('已取消，位置回到原处');
     return true;
+  }
+
+  /** Enter / 「确定」：把待确认的位置真正写进文档 */
+  confirmPanelDrag(): boolean {
+    const d = this.panelDrag;
+    if (!d || this.mode !== 'panel' || !this.panelPending) return false;
+    this.panelDrag = null;
+    this.panelPending = false;
+    this.mode = 'idle';
+    this.controls.enabled = true;
+    this.clearGuides();
+    this.hideFloat();
+    this.hooks.onPanelDrag?.('commit', { kind: d.kind, id: d.id, uv: d.uv });
+    this.hooks.onHint(
+      `${d.kind === 'cut' ? '开孔' : '元器件'}已移到 u=${d.uv[0].toFixed(1)} v=${d.uv[1].toFixed(1)} mm`,
+    );
+    return true;
+  }
+
+  /** 当前是否处于「松手待确认」状态 */
+  hasPendingPanelDrag(): boolean {
+    return this.panelPending;
+  }
+
+  /** 吸附辅助线：命中中线/贴边时，穿过物体中心画一条十字线 */
+  private paintGuides(d: { def: THREE.Matrix4; w: number; h: number; zLocal: number; uv: [number, number]; half: [number, number] }, hits: string[]): void {
+    this.clearGuides();
+    if (!hits.length) return;
+    const z = d.zLocal || Math.max(1.2, d.zLocal + 1.2);
+    const pts: number[] = [];
+    if (hits.some((h) => h.startsWith('u'))) pts.push(d.uv[0], -d.h / 2, z, d.uv[0], d.h / 2, z);
+    if (hits.some((h) => h.startsWith('v'))) pts.push(-d.w / 2, d.uv[1], z, d.w / 2, d.uv[1], z);
+    if (!pts.length) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const line = new THREE.LineSegments(
+      geo,
+      new THREE.LineBasicMaterial({ color: 0x7fd0ff, transparent: true, opacity: 0.95, depthTest: false }),
+    );
+    line.renderOrder = 997;
+    line.applyMatrix4(d.def);
+    this.guideGroup.add(line);
+  }
+
+  private clearGuides(): void {
+    for (const child of [...this.guideGroup.children]) {
+      const l = child as THREE.LineSegments;
+      l.geometry?.dispose();
+      (l.material as THREE.Material | undefined)?.dispose();
+      this.guideGroup.remove(child);
+    }
   }
 
   /** 开孔手柄：壳体上每个手绘开孔一枚（蓝框 + 轻填充 + 中心点），拖它就在板面内移动孔位 */
@@ -742,11 +805,13 @@ export class Viewport {
       grab: [uv[0] - l0.x, uv[1] - l0.y],
     };
     this.mode = 'panel';
+    this.panelPending = false;
     this.controls.enabled = false;
+    this.clearGuides();
     this.hooks.onPanelDrag?.('begin');
     this.hooks.onHint(kind === 'cut'
-      ? '拖动开孔：在板面内移动位置，松手生效（Esc 前可 Ctrl+Z 撤）'
-      : '拖动元器件：在板面内移动位置，松手生效');
+      ? '拖动开孔：靠近中线 / 板边会自动吸附，松手后点「确定」落库（Enter），「取消」复位（Esc）'
+      : '拖动元器件：靠近中线 / 板边会自动吸附，松手后点「确定」落库（Enter），「取消」复位（Esc）');
   }
 
   /** 箱体三向尺寸标注：外扩标注线 + 文字牌 */
@@ -1757,6 +1822,8 @@ export class Viewport {
 
   private onDown = (ev: PointerEvent): void => {
     if (ev.button !== 0) return;
+    // 上一次拖动还在「待确认」时又按下了：默认按「确定」收尾，不让用户卡住
+    if (this.panelPending) this.confirmPanelDrag();
     this.pointer.copy(this.ndc(ev));
     this.downPos = { x: ev.clientX, y: ev.clientY };
     this.moved = false;
@@ -2062,9 +2129,17 @@ export class Viewport {
     if (this.mode === 'panel') {
       const d = this.panelDrag;
       if (!d) return;
+      // 松手后进入待确认：这时移动鼠标不再拖动，等「确定 / 取消」
+      if (this.panelPending) return;
       const local = hit.clone().applyMatrix4(d.inv);
-      const ux = clamp(local.x + d.grab[0], -d.w / 2 + d.half[0], d.w / 2 - d.half[0]);
-      const uy = clamp(local.y + d.grab[1], -d.h / 2 + d.half[1], d.h / 2 - d.half[1]);
+      const rawU = clamp(local.x + d.grab[0], -d.w / 2 + d.half[0], d.w / 2 - d.half[0]);
+      const rawV = clamp(local.y + d.grab[1], -d.h / 2 + d.half[1], d.h / 2 - d.half[1]);
+      // 吸附阈值跟着面板尺寸走：382mm 宽 ≈ 7.6mm，小店面板也至少 4mm，避免用户「差几像素吸不上」
+      const snapTol = Math.max(4, Math.min(8, d.w * 0.02));
+      const snap = snapPanelUV(rawU, rawV, d.half, d.w, d.h, snapTol);
+      const ux = snap.uv[0];
+      const uy = snap.uv[1];
+      this.paintGuides(d, snap.hits);
       const p0 = new THREE.Vector3(d.uv[0], d.uv[1], 0).applyMatrix4(d.def);
       const p1 = new THREE.Vector3(ux, uy, 0).applyMatrix4(d.def);
       if (d.kind === 'cut') {
@@ -2073,8 +2148,16 @@ export class Viewport {
         (d.obj as THREE.Mesh).position.add(p1.clone().sub(p0));
       }
       d.uv = [ux, uy];
-      this.showFloat(`${ux.toFixed(0)}, ${uy.toFixed(0)} mm`, ev.clientX, ev.clientY);
-      this.hooks.onHint(`${d.kind === 'cut' ? '开孔' : '元器件'}位置 u=${ux.toFixed(1)} v=${uy.toFixed(1)} mm（板面中心为 0）`);
+      const snapped = snap.hits.length > 0;
+      this.showFloat(
+        `${ux.toFixed(0)}, ${uy.toFixed(0)} mm${snapped ? ' · ' + snapLabel(snap.hits) : ''}`,
+        ev.clientX,
+        ev.clientY,
+      );
+      this.hooks.onHint(
+        `${d.kind === 'cut' ? '开孔' : '元器件'}位置 u=${ux.toFixed(1)} v=${uy.toFixed(1)} mm（板面中心为 0）` +
+          (snapped ? `　已吸附：${snapLabel(snap.hits)}` : ''),
+      );
       return;
     }
     if (this.mode === 'bms') {
@@ -2224,13 +2307,24 @@ export class Viewport {
       return;
     }
     if (this.mode === 'panel') {
-      this.controls.enabled = true;
-      this.mode = 'idle';
       const d = this.panelDrag;
-      this.panelDrag = null;
-      if (d) {
-        this.hooks.onPanelDrag?.('commit', { kind: d.kind, id: d.id, uv: d.uv });
-        this.hooks.onHint(`${d.kind === 'cut' ? '开孔' : '元器件'}已移到 u=${d.uv[0].toFixed(1)} v=${d.uv[1].toFixed(1)} mm`);
+      if (!d) return;
+      // 松手不直接落库：位置在现代拖影上停住，同时弹出「取消 / 确定」操作条（对齐视频里的模态按钮）
+      if (!this.panelPending) {
+        if (Math.abs(d.uv[0] - d.uv0[0]) < 0.05 && Math.abs(d.uv[1] - d.uv0[1]) < 0.05) {
+          // 没真正挪动：直接收尾，不打扰
+          this.panelDrag = null;
+          this.mode = 'idle';
+          this.controls.enabled = true;
+          this.clearGuides();
+          this.hideFloat();
+          return;
+        }
+        this.panelPending = true;
+        this.hooks.onPanelDrag?.('pending', { kind: d.kind, id: d.id, uv: d.uv });
+        this.hooks.onHint(
+          `${d.kind === 'cut' ? '开孔' : '元器件'}移到 u=${d.uv[0].toFixed(1)} v=${d.uv[1].toFixed(1)} mm　点「确定」落库（Enter），或「取消」复位（Esc）`,
+        );
       }
       return;
     }

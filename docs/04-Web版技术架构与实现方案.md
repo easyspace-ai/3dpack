@@ -1515,3 +1515,60 @@ v1.0 解决的是「东西挪到哪」，v1.2 解决的是「看起来是不是�
 - `tsc --noEmit` 干净、`npm run build` 通过、`npm run verify:step` **5/5 PASS**。
 - 真机（内置浏览器，dev 5178）：前面板 120×70 / 圆角 18 的孔在展开图里是带圆角的矩形，切多边形套 L 形后展开图与 3D 蓝框都变成 L（缺口在右上），左侧板上航插孔（圆）+ L 形孔并排显示正常。
 - 截图：`docs/shots/ui-v16-poly-3d.png`（左侧板 L 形蓝色手柄）、`docs/shots/ui-v16-poly-2d.png`（展开图里圆孔 + L 形孔）。
+
+## 32. v1.7：预设「按参数组勾选」（对齐视频「预设 - 全部参数」）
+
+### 32.1 起因：以前预设是「要么全存、要么全换」
+视频里存预设时会让你勾「要保存哪些参数」，粒度到参数组，所以一条预设可以只是「换个排布方案」。我们原来的 `Preset` 只有 `pack | enclosure | project` 三档范围：单包预设 = 整套包一起换，箱体预设 = 整套箱体连开孔一起换。想只换排布、不动箱体和开孔，做不到。
+
+### 32.2 参数组定义：`domain/preset.ts`
+- `PresetField = 'enc' | 'cell' | 'group' | 'layout' | 'route' | 'parts' | 'cover'`，配中文 label 与 hint（箱体 / 电芯 / 电池组 / 排布 / 走线 / 开孔·元器件 / 包覆）。
+- `presetFields(p)`：老预设（没有 `fields` 字段）视为「全部参数」，不会因为升级就只剩一半参数生效。
+- `applyPackGroups(dst, src, fields)`：按组覆盖 —— cell→型号；group→并数 P / 极柱同侧 / 总正总负落点 / BMS 线缆；layout→间隙 / 整份电芯阵列与编号 / 排布方式 / 起始角 / 走向 / 箱体尺寸；route→铜排宽厚 / 已删铜排 / 手动连线；cover→环氧 / 泡棉 / BMS 板 / 上盖 + 泄压阀 / 层间隔板。
+- `applyEnclosureGroups(dst, src, fields)`：enc→内宽高深 / 板厚 / 六向余量 / 外壳 / 异形仓 / 折弯 K；parts→手绘开孔 + 元器件（深拷贝）。
+- `onlyShellFields(fields)`：整条预设只含箱体/开孔时，应用它是「叠到当前箱体上」，而不是新增一个包。
+- `applyPresetToDoc(doc, preset, normPack, clone)`：项目预设换整套包；单包预设按组覆盖当前包并**保留原包 id**（引用它的选中态 / 图层都不丢）。
+
+### 32.3 store 侧的坑：immer draft 不能 structuredClone
+`applyPreset` 一开始走 `applyPresetToDoc(d, ...)`，其中 `clone(d.enclosure)` 抛 `DataCloneError: Failed to execute 'structuredClone': #<Object> could not be cloned` —— 因为 `commit()` 传进来的是 immer draft（Proxy），结构化克隆不认。改法：**不再整体克隆 doc**，直接在 draft 上就地改（`applyEnclosureGroups(d.enclosure, ...)` / `applyPackGroups(d.packs[i], ...)`），只有预设里的数据（普通对象）才 `clone`。批量应用里那条「只含箱体的预设叠到当前箱体」同样改成就地覆盖。
+
+### 32.4 面板
+预设区顶部多一行「存 / 应用的参数」芯片（全选/全不选 + 7 个组，未选任何组时两个保存按钮禁用），每条预设右侧显示它的参数标签（「全部参数」或「排布」这种组名）。批量应用按 fields 分流：只含箱体/开孔的预设叠到当前箱体，其余追加新包。
+
+### 32.5 测试与验收
+- 新增 4 条：①按组只覆盖 layout 时 `typeId / parallel` 不变、gap 与电芯数变；②老预设缺 `fields` = 全部参数、`onlyShellFields` 判定正确；③只含箱体的预设不新增包、不改包；④全参数单包预设能覆盖型号/并数/gap 且包 id 不变。基线 **62 passed**。
+- `tsc --noEmit` 干净、`npm run build` 通过、`npm run verify:step` **5/5 PASS**。
+- 真机（内置浏览器 627×772，dev）：只勾「排布」存了一条「只换排布」（列表标签 `单包 · 排布`），把间隙从 2 改成 6（电芯 50→55、198V），再点它的「应用」→ 电芯回落 50、间隙回落 2、箱体仍是 382×219×588、开孔仍 2 处，提示「应用预设「只换排布」」。
+
+## 33. v1.8：拖动吸附 + 显式「取消 / 确定」条（对齐视频里的模态操作）
+
+### 33.1 之前缺的两件事
+视频里拖元器件 / 挪开孔时，一是**靠近中线或板边会自动吸住**（并给一条对齐线），二是操作结束会有一个**「取消 / 确定」的按钮条**，而不是松手就落库。我们原来只有「松手即提交 + Esc 取消」，且位置全靠手感。
+
+### 33.2 吸附：`domain/snap.ts`
+- `snapPanelUV(u, v, half, w, h, tol)`：只吸三类有物理意义的位置——中线（`u=0` / `v=0`）与贴边（`u=±(w/2-half[0])`、`v=±(h/2-half[1])`）；返回吸附后的 `uv` 和命中的线（`u-center / u-min / u-max / v-center / v-min / v-max`）。
+- 阈值跟着面板尺寸走：`tol = clamp(w × 0.02, 4, 8)` mm（382mm 宽的箱体约 7.6mm），避免「差几个像素吸不上」，也不会在中小面板上把物体吸得乱跳。
+- `snapLabel(hits)` 拼中文提示（「水平居中 + 贴下边」），拖动中的浮动标签和底部提示都用它。
+- 吸附纯函数，UI 与 3D 共用同一份，测试只测这一处。
+
+### 33.3 拖动三道状态：拖动 → 待确认 → 落库
+`Viewport.panelDrag` 从「松手即 commit」改成三段：
+1. **拖动中**：实时改屏幕上的位置（不动文档），命中吸附就亮辅助线（`paintGuides` 用 `LineSegments` 穿过物体中心，`depthTest:false` + `renderOrder 997`，跟开孔蓝框一个套路），浮动标签显示 `u, v · 吸附说明`。
+2. **待确认**（松手）：`panelPending = true`，位置停在屏幕上，`hooks.onPanelDrag('pending', …)` 通知 UI 弹条；这期间 `pointermove` 直接 return，不会误拖。
+3. **落库 / 复位**：`confirmPanelDrag()`（Enter 或点「确定」）才 `updateCutout / updatePart` 写进文档；`cancelPanelDrag()`（Esc 或点「取消」）把 `obj.position` 回到 `pos0`、文档一动不动。
+   - 如果松手时几乎没位移（< 0.05mm），直接收尾，不弹条，避免「点一下也弹窗」。
+   - 待确认状态下又按下鼠标/触摸：默认按「确定」收尾（`onDown` 里先 `confirmPanelDrag()`），不让用户卡在中间态。
+
+### 33.4 操作条（`.dragbar`）
+画布底部居中的浮动条：`元器件 / 开孔 + 名称 + u v mm + 取消(Esc) + 确定(Enter)`；`role="dialog"`，≤640px 隐藏数值只留按钮。键盘 Enter / Esc 在 `App` 的全局 keydown 里优先交给 `confirmPanelDrag / cancelPanelDrag`。
+
+### 33.5 顺手修掉的两处实测挤压（同一轮）
+- 预设区「全选 / 全不选」按钮被 `.mini` 的 20px 定宽压成竖排 → `.preset-fields-head .mini { width:auto; flex:0 0 auto; white-space:nowrap }`。
+- 元器件卡「宽 / 高 / 厚 / u / v」五个数字框在 326px 面板里错位换行 → `.part-nums` 改 5 等分 grid，标签在上、输入在下。
+
+### 33.6 测试与验收
+- 新增 2 条吸附单测（中线 / 贴边命中、自由位置原样返回、物体比面板还宽时边界退化为 0）。基线 **64 passed**；`tsc` 干净、`build` 通过。
+- 3D 交互用**本机无头 Chromium + CDP** 做真机级验收（内置浏览器本轮 WebGL 帧黑屏，线上旧包同样黑屏，判定为环境问题）：新增 `scripts/cdp-scenario.mjs`（零依赖 CDP 驱动：真指针按下/分步移动/抬起、键盘、截图）与 `scripts/scenarios/*.mjs`。
+  - 拖动元器件 → `.dragbar` 出现「元器件 显示屏 2 u 99.3 · v -136.2 mm 取消 Esc 确定 Enter」；按 Enter → 提示「元器件已移到 …」且 localStorage 里该元器件 uv 被改写；再拖一次 → 按 Esc → 文档 uv 不变。
+  - 吸附：把元器件拖到贴边 / 中线附近，bar 的 u/v 落在 115.0（= w/2 - half）这类整数值上，截图可见穿过物体的对齐线与「已吸附」提示。
+- 截图：`docs/shots/ui-v18-dragbar.png`（待确认条）、`docs/shots/ui-v18-snap.png`（吸附对齐线）。

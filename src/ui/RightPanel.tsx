@@ -1,7 +1,8 @@
 import React from 'react';
 import type { Derived } from '../doc/derive';
-import type { Cutout, PanelKey, Part, PartKind, RouteCorner } from '../doc/types';
+import type { Cutout, PanelKey, Part, PartKind, PresetField, RouteCorner } from '../doc/types';
 import { appendPolyPoint, polyPreset, removePolyPoint, retargetCut, setPolyPoint } from '../domain/cutshape';
+import { ALL_PRESET_FIELDS, PRESET_FIELDS, PRESET_FIELD_LABEL, presetFields } from '../domain/preset';
 import { useStore } from '../doc/store';
 import { activePack } from '../doc/defaults';
 import { bendAllowance, EXT_SIDE_LABEL, PANEL_LABEL } from '../domain/enclosure';
@@ -76,6 +77,7 @@ export function RightPanel(props: {
   const [tab, setTab] = React.useState<'param' | 'design' | 'view' | 'data'>('param');
   const [presetName, setPresetName] = React.useState('');
   const [presetGroup, setPresetGroup] = React.useState('');
+  const [presetPick, setPresetPick] = React.useState<PresetField[]>([...ALL_PRESET_FIELDS]);
   const [checked, setChecked] = React.useState<string[]>([]);
   const grouped = React.useMemo(() => {
     const m = new Map<string, typeof presets>();
@@ -795,11 +797,36 @@ export function RightPanel(props: {
         <div className="btn-row">
           <input className="inp" placeholder="分组（可选，如 小包 / 12S1P）" value={presetGroup} onChange={(e) => setPresetGroup(e.target.value)} />
         </div>
-        <div className="btn-row">
-          <Button onClick={() => { st.savePreset(presetName, 'pack', presetGroup); setPresetName(''); }}>存当前包</Button>
-          <Button onClick={() => { st.savePreset(presetName, 'project', presetGroup); setPresetName(''); }}>存整个项目</Button>
+        <div className="preset-fields">
+          <div className="preset-fields-head">
+            <span>存 / 应用的参数</span>
+            <button
+              type="button"
+              className="mini"
+              onClick={() => setPresetPick(presetPick.length === ALL_PRESET_FIELDS.length ? [] : [...ALL_PRESET_FIELDS])}
+            >
+              {presetPick.length === ALL_PRESET_FIELDS.length ? '全不选' : '全选'}
+            </button>
+          </div>
+          <div className="preset-chips">
+            {PRESET_FIELDS.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                title={f.hint}
+                className={`chip-btn${presetPick.includes(f.key) ? ' on' : ''}`}
+                onClick={() => setPresetPick(presetPick.includes(f.key) ? presetPick.filter((k) => k !== f.key) : [...presetPick, f.key])}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
         </div>
-        <p className="tip">「存当前包」= 只记这一个包；「存整个项目」= 记下所有包（多包/阶梯仓整套）。</p>
+        <div className="btn-row">
+          <Button disabled={presetPick.length === 0} onClick={() => { st.savePreset(presetName, 'pack', presetGroup, presetPick); setPresetName(''); }}>存当前包</Button>
+          <Button disabled={presetPick.length === 0} onClick={() => { st.savePreset(presetName, 'project', presetGroup, presetPick); setPresetName(''); }}>存整个项目</Button>
+        </div>
+        <p className="tip">勾上面的组决定「存哪些参数」，也决定「应用时只覆盖哪些」：比如只勾「排布 + 电池组」就是换个排布方案，箱体和开孔不动；「存整个项目」记下所有包。</p>
         {presets.length > 0 ? (
           <div className="preset-bar">
             <span className="preset-bar-label">已选 {checked.length}</span>
@@ -842,6 +869,11 @@ export function RightPanel(props: {
                   <span className="preset-name" title={p.name}>
                     {p.name}
                     <em className="preset-scope">{p.scope === 'project' ? '整项目' : '单包'}</em>
+                    <em className="preset-fields-tag">
+                      {presetFields(p).length === ALL_PRESET_FIELDS.length
+                        ? '全部参数'
+                        : presetFields(p).map((f) => PRESET_FIELD_LABEL[f]).join('·')}
+                    </em>
                   </span>
                   <button type="button" className="mini" onClick={() => st.applyPreset(p.id)}>应用</button>
                   <button type="button" className="mini del" onClick={() => st.removePreset(p.id)}>×</button>

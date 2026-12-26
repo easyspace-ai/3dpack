@@ -299,6 +299,9 @@ export interface BomRow {
   note?: string;
 }
 
+/** 预设里可勾选复用的参数组（对齐视频里「预设 - 全部参数」的分组勾选） */
+export type PresetField = 'enc' | 'cell' | 'group' | 'layout' | 'route' | 'parts' | 'cover';
+
 /** 预设：只存可复用的配置，不含具体工程名 */
 export interface Preset {
   id: string;
@@ -312,5 +315,7 @@ export interface Preset {
   pack?: Pack;
   /** scope='project' 时存所有包 */
   packs?: Pack[];
+  /** 勾选了哪些参数组；缺省（旧预设）= 全部 */
+  fields?: PresetField[];
   enclosure: Enclosure;
 }
