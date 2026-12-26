@@ -1,0 +1,1169 @@
+# Web 版技术架构与实现方案
+
+> 目标：**浏览器里复刻视频里那套「拖一下就好」的 3D 手感**，并做到能出车间可用的 DXF。
+> 前置：`03-功能全图（逐帧拆解）.md` 为功能权威清单，本文件为技术实现权威。
+> 日期：2026-12-26
+
+---
+
+## 0. 验收定义（先定死"什么叫做到了"）
+
+| 指标 | 目标 |
+| --- | --- |
+| 首屏可用 | ≤ 2s（含电芯库） |
+| 2000 颗电芯场景 | 稳定 55~60fps，draw call ≤ 40 |
+| 拖绿箭复制 | 从按下到出现第一个幽灵 ≤ 16ms；拖到 100 颗不掉帧 |
+| 走线重算（24S3P 单层） | ≤ 300ms（Worker 内） |
+| 干涉全量检查（2000 件） | ≤ 200ms（Worker 内） |
+| 箱体改尺寸 → 内部件与开孔跟随 | ≤ 100ms，且孔位不漂 |
+| 出图 | DXF 可被 AutoCAD / 激光切割软件直接打开，单位 mm，图层正确 |
+| 包体 | gzip ≤ 2.5MB（不含电芯库 JSON） |
+
+---
+
+## 1. 技术栈定版
+
+| 位置 | 选型 | 版本 | 备注 |
+| --- | --- | --- | --- |
+| 语言 | TypeScript strict | 5.x | `noUncheckedIndexedAccess: true`，几何索引越界必须报错 |
+| 构建 | Vite | 6.x | |
+| UI | React 18 | | 只做面板/弹窗，不碰 canvas |
+| 状态 | zustand + immer | | Document 单一来源；immer 做结构共享，撤销栈才省内存 |
+| 3D | three.js | r170+ | 裸用，不上 react-three-fiber（自定义 gizmo 用命令式更可控） |
+| 相机控制 | `camera-controls`（three-stdlib 生态） | | 比 OrbitControls 平滑，支持阻尼与 fitToBox |
+| 2D 三角化 | earcut | | 带孔板件 |
+| 布尔（按需） | manifold-3d（WASM） | | 只在异形仓/复杂件，跑 Worker |
+| 单测 | Vitest | | **domain/ 与 io/dxf 必须有测试** |
+| E2E | Playwright | | 只做冒烟：新建→排布→走线→导出 |
+| 包体分析 | rollup-plugin-visualizer | | 守住 2.5MB |
+
+**不引入**：OSCT/opencascade、Babylon、任何 UI 组件库（参数面板自研，10 个控件就够）。
+
+---
+
+## 2. 分层架构
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ app/  UI 外壳：菜单、左库、右面板、底提示、快捷键、命令总线      │
+├──────────────────────────────────────────────────────────────┤
+│ ui/   React 组件（纯展示 + 受控输入），只读 store，只发 command │
+├──────────────────────────────────────────────────────────────┤
+│ view/ three.js 层：视口、场景同步、Gizmo、拾取、标注、交互状态机 │
+│       ⚠ 只读 Document + 派生结果，绝不写 Document               │
+├──────────────────────────────────────────────────────────────┤
+│ doc/  Document 模型 + store + 选择集 + 命令 + 撤销栈            │
+├──────────────────────────────────────────────────────────────┤
+│ domain/  纯函数，零依赖 three/React/DOM —— 100% 可单测           │
+│          layout · routing · enclosure · unfold · collision ·   │
+│          electrical · bom                                     │
+├──────────────────────────────────────────────────────────────┤
+│ geo/  领域描述 → BufferGeometry（原型缓存、实例化、孔板生成）    │
+├──────────────────────────────────────────────────────────────┤
+│ workers/  routing · collision · unfold · csg（全部可中断）      │
+├──────────────────────────────────────────────────────────────┤
+│ io/  Platform 抽象（fs/dialog/clipboard/print）+ DXF/CSV/工程   │
+└──────────────────────────────────────────────────────────────┘
+```
+
+**三条铁律：**
+
+1. `domain/` 不许 import three、React、DOM。它是纯数据进纯数据出。这样走线与展开才测得住。
+2. `view/` 单向读，任何用户操作都必须变成 `Command`，绝不直接改 Document。撤销才有救。
+3. `ui/` 不许持有几何数据。面板上显示的所有数字都来自 Document 或派生结果。
+
+---
+
+## 3. 目录结构
+
+```
+src/
+├─ main.tsx
+├─ app/
+│  ├─ App.tsx
+│  ├─ layout/{TopBar,LeftDock,RightPanel,BottomBar,ViewportHost}.tsx
+│  ├─ commands/{bus.ts,stack.ts,types.ts,impl.ts}
+│  ├─ shortcuts.ts
+│  └─ modes.ts                    // 当前工具模式：select | placeCell | route | cutout
+├─ doc/
+│  ├─ schema.ts                   // 全部类型定义
+│  ├─ defaults.ts
+│  ├─ migrate.ts                  // version → version
+│  ├─ selectors.ts                // 派生只读查询（isDirty、当前仓、选中件…）
+│  └─ store.ts                    // zustand + immer + undo
+├─ domain/
+│  ├─ cell/{types,terminals,polarity}.ts
+│  ├─ layout/{array,snap,pitch,align}.ts
+│  ├─ routing/{topo,route,busbar,normalizeNo}.ts
+│  ├─ enclosure/{parametric,anchors,cutouts,clearance}.ts
+│  ├─ unfold/{bends,flat,relief,mapHoles}.ts
+│  ├─ collision/{hash,sat,cylinder,report}.ts
+│  ├─ electrical/{pack,current}.ts
+│  └─ bom/{build}.ts
+├─ geo/
+│  ├─ primitives/{cellGeom,plateGeom,barGeom,boxGeom}.ts
+│  ├─ plateWithHoles.ts           // 2D 布尔 + earcut + 侧壁
+│  ├─ instancing.ts               // 合批与实例矩阵
+│  └─ cache.ts                    // 原型几何缓存
+├─ view/
+│  ├─ Viewport.ts                 // renderer/scene/camera/loop
+│  ├─ scene/{lights,grid,env,shadow}.ts
+│  ├─ sync/{cellsSync,barsSync,enclosureSync,accessorySync}.ts
+│  ├─ gizmo/{handle,gizmoSet,hitArea}.ts
+│  ├─ overlay/{labels,viewCube,hintBar,axisIndicator}.ts
+│  ├─ pick.ts
+│  └─ interact/{stateMachine,dragTranslate,dragArray,dragResize,boxSelect}.ts
+├─ workers/
+│  ├─ routing.worker.ts
+│  ├─ collision.worker.ts
+│  └─ unfold.worker.ts
+├─ io/
+│  ├─ platform.ts                 // 接口
+│  ├─ platform.web.ts             // 浏览器实现
+│  ├─ project.ts                  // .packproj 读写
+│  ├─ dxf/{writer,preview,layers}.ts
+│  └─ csv.ts
+├─ data/cells.json                // 内置电芯库（含品牌/型号/尺寸/容量/端子）
+└─ ui/
+   ├─ panel/{Section,NumberField,Slider,Toggle,Select,ColorTag}.tsx
+   ├─ panels/{EnclosurePanel,CellPanel,PackPanel,RoutePanel,CutoutPanel,CladdingPanel,CheckPanel}.tsx
+   ├─ dialogs/{CellPicker,PresetDialog,ExportDialog,NewProject}.tsx
+   └─ common/{Button,Popover,Hint}.tsx
+```
+
+---
+
+## 4. 数据模型
+
+```ts
+// ---------- 顶层 ----------
+export interface Project {
+  version: 1;
+  units: 'mm';
+  meta: { name: string; created: string; updated: string };
+  cells: CellType[];              // 本项目引用的电芯型号（快照，离线可开）
+  enclosure: Enclosure;           // 约束域（电池仓）
+  packs: Pack[];                  // 一个仓里可放多个包（阶梯仓/异形仓）
+  view: ViewState;                // 相机、剖切、标注开关（也序列化，方便复原现场）
+}
+
+// ---------- 约束域 ----------
+export interface Enclosure {
+  shape: 'box' | 'T' | 'L' | 'step';
+  inner: { w: number; h: number; d: number };   // 内尺寸
+  segments?: { w: number; h: number; d: number; offset: [number, number, number] }[]; // 异形拼块
+  wall: number;                                  // 壁厚
+  bendRadius: number;
+  clearance: { xl: number; xr: number; yb: number; yt: number; zf: number; zb: number };
+  visible: boolean;                              // 半透明盒显示开关
+}
+
+// ---------- 一个包 ----------
+export interface Pack {
+  id: string;
+  name: string;
+  origin: [number, number, number];   // 相对约束域原点
+  layers: Layer[];                    // 上下层
+  routing: RoutingConfig;
+  accessories: Accessory[];           // 保护板/连接器/开关/熔断器
+  cables: Cable[];
+  cladding: Cladding;
+  electrical: { series: number; parallel: number };
+}
+
+export interface Layer {
+  id: string;
+  index: number;                      // 0=底，1=上
+  gapToPrev: number;                  // 与下一层的层间距（下往上量）
+  groups: CellGroup[];
+  separator?: { thickness: number; auto: boolean };  // 层间隔板
+}
+
+export interface CellGroup {
+  id: string;
+  typeId: string;
+  cells: Cell[];
+  origin: [number, number, number];   // 相对层
+}
+
+export interface Cell {
+  id: string;
+  no: number;                          // 电气编号，决定走线
+  pos: [number, number, number];       // 组内局部坐标
+  rotY: 0 | 90 | 180 | 270;            // 只允许 90° 倍数
+  flipped: boolean;                    // 绕自身法线翻转（双并后串用）
+}
+
+// ---------- 电芯型号 ----------
+export interface CellType {
+  id: string;
+  form: 'prism' | 'cylinder' | 'pouch' | 'blade';
+  brand?: string; model?: string;
+  l: number; w: number; t: number;     // 长、宽、厚（不用 cm，统一 mm）
+  capacityAh?: number; voltage?: number; weightKg?: number;
+  terminal: {
+    shape: 'square' | 'round';
+    size: [number, number];            // 方形长宽 / 圆形直径
+    inset: [number, number];           // 极柱中心相对边缘的偏移
+    layout: 'same-side' | 'opposite';  // 两柱是否同侧
+  };
+  color?: string;                      // 可选，不同型号区分色
+  custom?: boolean;
+}
+
+// ---------- 走线 ----------
+export interface RoutingConfig {
+  mode: 'series-first' | 'parallel-first';
+  startCorner: 'FL' | 'FR' | 'BL' | 'BR';
+  rowDir: 'x' | 'y';
+  layerLink: 'side-wrap' | 'slot' | 'cable';
+  totalPositive: NodeRef;
+  totalNegative: NodeRef;
+  overrides: {
+    removed: string[];                 // 被手工删掉的 edge id
+    added: { from: NodeRef; to: NodeRef }[];
+    widths: Record<string, number>;    // edge id → 宽度
+    levels: Record<string, number>;    // edge id → 强制层
+  };
+}
+
+export type NodeRef = { cellId: string; pole: '+' | '-' };
+
+// ---------- 包覆 ----------
+export interface Cladding {
+  epoxy: { enabled: boolean; thickness: number };
+  foam:  { enabled: boolean; thickness: number };
+  shell: { enabled: boolean; thickness: number; opacity: number };
+  cutouts: Cutout[];                   // 泄压阀/走线孔（属于包覆件，不是箱体）
+}
+
+// ---------- 开孔（面板特征） ----------
+export interface Cutout {
+  id: string;
+  target: 'shell' | 'epoxy' | 'separator' | 'cover';
+  panel: 'bottom'|'top'|'left'|'right'|'front'|'back';
+  uv: [number, number];                // ← 面板局部坐标，不存世界坐标
+  anchor: 'free'|'left'|'right'|'top'|'bottom'|'center-h'|'center-v';
+  rot: 0|90|180|270;
+  profile: Profile;                    // 归一化轮廓
+  ownerId?: string;                    // 由哪个元器件产生
+}
+
+export type Profile =
+  | { kind: 'circle'; r: number }
+  | { kind: 'rect'; w: number; h: number; radius: number }
+  | { kind: 'poly'; pts: [number, number][] };
+
+// ---------- 派生（**不序列化**） ----------
+interface Derived {
+  rev: number;
+  topology?: { nodes: NodeRef[]; edges: TopoEdge[] };
+  busbars?: BusbarPath[];
+  collision?: CollisionReport;
+  flat?: { panels: FlatPanel[]; outline: Poly[]; bends: BendLine[] };
+  bom?: BomRow[];
+  electrical?: { voltage: number; capacityAh: number; energyKwh: number; weightKg: number };
+}
+```
+
+**为什么 `Derived` 不进文件**：铜排几何、展开轮廓、干涉结果全是从 Document 算出来的。一旦序列化就会版本不一致、改一个参数要同步十个字段。**只存输入，永远只存输入。**
+
+---
+
+## 5. 重建管线（Reconciler）
+
+所有变更走这条线，**没有第二条路**。
+
+```
+用户操作 → Command.execute(doc) → 新 doc (immer)
+        → 标记 dirty 集
+        → rAF 中 flushRebuild(budgetMs = 4)
+```
+
+```ts
+type Dirty = {
+  cells?: boolean;        // 位置/朝向/编号变了
+  topology?: boolean;     // 串并配置/编号变了 → 走线要重算
+  routing?: boolean;      // 只是宽度/层高变了
+  enclosure?: boolean;    // 箱体尺寸/壁厚变了 → 特征重定位 + 展开
+  cladding?: boolean;
+  collision?: boolean;
+  unfold?: boolean;
+  bom?: boolean;
+};
+```
+
+**执行顺序（有依赖，不能乱）：**
+
+```
+cells → enclosure(特征重定位) → cladding → topology → routing
+      → collision → unfold → bom
+```
+
+**分片策略**：每帧只花 4ms 做重建，剩下的排队到下一帧。避免"拖一下卡 500ms"。
+
+**Worker 边界**：
+
+| 任务 | 位置 | 理由 |
+| --- | --- | --- |
+| 阵列生成、吸附、编号规范化 | 主线程 | 纯数学，微秒级 |
+| 拓扑求解 + 路由 | **Worker** | 24S3P 可能 300ms |
+| 干涉检测 | **Worker** | 2000 件 200ms |
+| 展开 + DXF 生成 | **Worker** | 几十毫秒，且导出时不该阻塞 |
+| 几何三角化（多电芯类型首次加载） | 主线程（缓存） | 只算一次 |
+| 异形件 CSG | **Worker** | manifold 在 WASM 里 |
+
+**Worker 协议必须带版本号**：
+
+```ts
+// 主 → Worker
+{ type: 'route', rev: 42, input: RoutingInput }
+// Worker → 主
+{ type: 'route', rev: 42, result: BusbarPath[] }
+// 主线程丢弃 rev < currentRev 的结果
+```
+
+没有这个 `rev`，快速拖动时会看到"旧结果覆盖新结果"的鬼影。
+
+---
+
+## 6. 交互引擎（这是"手感"的全部）
+
+### 6.1 状态机（唯一入口）
+
+```
+                ┌──────────┐
+     pointerdown│  Idle    │ pointerdown on empty
+     on handle  └────┬─────┘──────────────► Orbit（交给 camera-controls）
+                    ▼
+              ┌──────────────┐   Esc / pointerup(cancel)
+              │ Dragging     │──────────────────► Idle
+              │  kind:       │
+              │  translate   │   pointerup(commit)
+              │  array       │──────────► Command → Idle
+              │  rotate      │
+              │  resize      │
+              │  cutout      │
+              └──────────────┘
+```
+
+- **只有 `InteractionController` 监听 canvas 的 pointer 事件**，其它模块一律不监听。这是避免"拖动时相机也在转"的唯一办法。
+- 拖动期间 `camera-controls.enabled = false`。
+- 用 `setPointerCapture`，鼠标移出窗口也能继续拖。
+
+### 6.2 语义化 Gizmo
+
+不是 `TransformControls`，是自研的三色手柄组：
+
+| 颜色 | 形状 | 行为 | 出现在 |
+| --- | --- | --- | --- |
+| 绿 | 箭头（+轴） | **沿轴复制阵列** | 选中电芯时 |
+| 红 | 箭头 | 移动 | 选中任何件 |
+| 蓝 | 箭头 | 旋转 / 改高度 | 选中电芯时 |
+| 粉 | 角点方块 | 拉伸箱体 / 缩放件 | 选中箱体时 |
+| 白 | 面中心方块 | 单轴拉伸 | 选中箱体时 |
+
+**实现要点：**
+
+1. **独立 overlay 场景二次渲染**，保证不被几何遮挡：
+   ```ts
+   renderer.autoClear = false;
+   renderer.clear();
+   renderer.render(scene, camera);
+   renderer.clearDepth();
+   renderer.render(gizmoScene, gizmoCamera);
+   ```
+2. **屏幕空间恒定大小**：每帧
+   ```ts
+   const k = camera.position.distanceTo(gizmoPos) * Math.tan(fov/2) * 2 / viewportH;
+   handle.scale.setScalar(k * BASE_SIZE);
+   ```
+3. **命中体比视觉大**：不可见圆柱，半径 = 视觉半径 × 1.8。小屏也好点。
+4. **拾取优先级**：`gizmo → 实体 → 地面`。gizmo 命中就 return，不再往下。
+5. **hover 反馈**：命中后 `material.color.offsetHSL(0,0,0.18)` + `cursor: grab`。
+
+### 6.3 拖拽复制（最核心的一招）
+
+```
+pointerdown(绿箭头)
+  ├ 记录 axis、起点世界坐标 P0、包围盒
+  ├ 计算节距 pitch = cellSize[axis] + gap
+  ▼
+pointermove
+  ├ 鼠标射线与"过 P0 垂直于相机的平面"求交 → P
+  ├ Δ = dot(P - P0, axis)
+  ├ steps = Math.round(Δ / pitch)            ← 整步吸附，手不抖
+  ├ 更新幽灵：克隆 InstancedMesh 的 count = steps（材质 opacity 0.28）
+  ├ 更新浮动标注：「×{steps}  总长 {steps*pitch}mm」
+  ├ 更新底部提示：「松手生成 {steps} 颗」
+  └ 若 P=2 且开启双并后串 → 幽灵的极性按 (i/P)%2 交替
+  ▼
+pointerup
+  └ ArrayCreateCommand{ count, axis, start, polarityRule } → 一次性提交
+```
+
+**关键点：**
+
+- 幽灵**不新建 geometry**，直接复用主 `InstancedMesh` 的 geometry，用第二个 `InstancedMesh` 实例、`count` 动态改。
+- 整步吸附 + 幽灵，是「拖一下就好」的全部秘密。
+- 提交**一条** Command（不是 N 条），否则撤销 100 次。
+
+### 6.4 吸附
+
+| 类型 | 触发 | 算法 |
+| --- | --- | --- |
+| 网格吸附 | 拖动中 | 位置按 `pitch` 取整 |
+| 贴边吸附 | 靠近其它件 ≤ 2mm 或屏幕 8px | 比较 AABB 的 6 个面距离，取最小 |
+| 面吸附 | 拖元器件/保护板 | 屏幕空间射线命中面 → 贴到面上 |
+| 对齐吸附 | 多选移动 | 与已有件的中心线/边缘线对齐 |
+
+统一成一个 `resolveSnap(candidate, context): Position`，返回吸附后的位置 + 命中的吸附类型（用于绘制吸附提示线）。
+
+### 6.5 标注（CSS2D，但有预算）
+
+- 用 `CSS2DRenderer`（DOM 层，清晰、可样式化、免费抗锯齿）。
+- **硬上限 60 个**：只给「当前拖拽 + 选中件 + 用户开启的关键尺寸」建标注。2000 颗电芯每颗一个标注会直接卡死。
+- 拖拽标注：一个固定 `div`，位置贴在鼠标旁边，内容由状态机写入，不走 CSS2D 排队。
+
+### 6.6 ViewCube
+
+- 用 `renderer.setScissorTest` 在视口右上角开 96×96 的第二视口，正交相机 + 一个立方体（6 面用 `CanvasTexture` 画「前/后/左/右/上/下」）。
+- 命中：`raycaster` 拿到 `faceIndex` → 查表得目标四元数 → 相机 300ms tween（`camera-controls` 的 `rotateTo` 支持）。
+- 棱角命中（可选 P1）：用 26 个方向查表。
+
+---
+
+## 7. 渲染方案（照着调参数）
+
+### 7.1 renderer / 相机
+
+```ts
+const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: true });
+renderer.outputColorSpace = SRGBColorSpace;
+renderer.toneMapping = ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = PCFSoftShadowMap;
+renderer.localClippingEnabled = true;   // 剖切
+```
+相机：`PerspectiveCamera(38, aspect, 1, 20000)` —— 焦距偏长（38°）才像工程软件，广角会变形。
+初始视角：轴测 `(1, -1, 1)` 归一化 × 距离，`fitToBox(enclosure)`。
+
+### 7.2 光照（金属感 = 环境贴图）
+
+```ts
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;  // 关键
+const hemi = new HemisphereLight(0x9fc4ff, 0x0a1220, 0.55);
+const key  = new DirectionalLight(0xffffff, 2.4);  key.position.set(600, 900, 500);
+const fill = new DirectionalLight(0x9fb8d8, 0.45); fill.position.set(-500, 300, -400);
+```
+- 阴影只开 `key`，`shadow.mapSize = 2048`，`shadow.camera` 用包体 AABB **紧贴收缩**（不然 2000 颗电芯的阴影会糊成一片）。
+- 地面只接收阴影：`ShadowMaterial({ opacity: 0.25 })`。
+
+### 7.3 地面网格（不要用 GridHelper）
+
+自绘 shader 平面：
+- 两层频率：10mm 细线（`#1b2a3d`，opacity 0.5）、100mm 粗线（`#24384f`，opacity 0.9）
+- 用 `fwidth()` 做抗锯齿
+- 距相机 > 8m 时用 `smoothstep` 淡出到 `#0a1018`，避免摩尔纹
+
+### 7.4 材质表
+
+| 对象 | 材质 | 参数 |
+| --- | --- | --- |
+| 电芯侧壁 | MeshStandardMaterial | `#1c4bb0`，metalness 0.35，roughness 0.4 |
+| 电芯顶面 | 同上 | `#e8eef7`，roughness 0.6 |
+| 极柱 | 同上 | `#c9d3e0`，metalness 0.9，roughness 0.2 |
+| 铜排 | 同上 | `#e0a066`，metalness 1.0，roughness 0.28 |
+| 绝缘垫 | 同上 | `#f0dcc0`，roughness 0.7 |
+| 环氧板 | 同上 | `#e8dc8a`，roughness 0.9 |
+| 泡棉 | 同上 | `#d8dde3`，roughness 1.0 |
+| 箱体 | 同上 | `#8e97a6`，metalness 0.6，roughness 0.5，`transparent` 可选 |
+| 约束盒 | MeshBasicMaterial | `#2fd08a`，opacity 0.10，`depthWrite:false`，`side:DoubleSide` + 边线 |
+| 幽灵 | 复用主材质 | opacity 0.28，`depthWrite:false` |
+| 选中描边 | LineSegments(EdgesGeometry) | `#2f9cff` |
+
+### 7.5 实例化（性能命门）
+
+```ts
+// 每种电芯型号一个 InstancedMesh
+// 几何 = 合并的「壳 + 顶面 + 2 极柱」，用 2 个 material group（壳/极柱不同金属度）
+// → 每种型号 2 个 draw call
+```
+
+**编号渲染**（视频里电芯侧面有巨大数字 12/13，顶面有 1..24）：
+- 不做 2000 个 Sprite。做法：
+  1. 预生成一张数字图集 `CanvasTexture`（0–999，每格 64×64，共 1024×1024）
+  2. 建一个**专用的 InstancedMesh 平面**（贴在电芯指定面外 0.05mm）
+  3. `InstancedBufferAttribute` 存每颗的 `uvOffset` + `面索引`
+  4. `onBeforeCompile` 注入：按面索引旋转 UV，按 uvOffset 采样图集，透明背景
+- 结果：**所有编号 1 个 draw call**，考 100 也不掉帧。
+
+**铜排**：
+- 直条：所有直条共用同一截面几何，靠 `instance.matrix` 的 scale 改长度 → 1 个 InstancedMesh
+- 跨接（U/Z 型）：参数只有 3 个（腿长 A、腿长 B、抬升 H），按离散档位缓存几何（比如 20 种），每种 1 个 InstancedMesh
+- 通常一个包 50–200 条，实际 draw call ≤ 20
+
+### 7.6 剖切
+
+```ts
+const plane = new Plane(new Vector3(1,0,0), -offset);
+material.clippingPlanes = [plane];
+renderer.localClippingEnabled = true;
+```
+- 剖切时把材质 `side` 切到 `DoubleSide`，否则内壁是空的。
+- 不做封口（stencil capping）——薄壁钣金封口意义不大，视频里也没做。
+
+### 7.7 孔板几何（不需要 CSG）
+
+这是"不用 B-Rep 也能开孔"的具体做法，**所有面板通用**：
+
+```
+plateWithHoles(w, h, t, holes[]):
+  1. 外轮廓多边形 outer = roundedRect(w, h, cornerR)
+  2. 每个孔转成多边形 hole
+  3. 2D 布尔：用 polygon-clipping 或自己写「外轮廓 + 孔洞」的环 → earcut 直接支持 holes 参数
+  4. 正面：earcut(outer, holes) → 三角化 → 顶点 z = +t/2
+  5. 反面：同样三角化 → z = -t/2，绕序翻转
+  6. 侧壁：沿 outer 和每个 hole 的边缘拉一圈四边形（每边 2 个三角）
+  7. 合并 → BufferGeometry（含 normal）
+```
+
+- 一个 1.5mm 钢板带 12 个孔，三角数 < 2000，重建 < 5ms。
+- **不需要 manifold**。只有"孔与孔重叠""异形轮廓自交"这种极端情况才降级到 manifold。
+
+---
+
+## 8. 四大核心算法
+
+### 8.1 阵列与编号
+
+```ts
+// 阵列生成：给定起点、方向、数量、极性规则
+function buildArray(start, axis, n, cell, pitch, polarityRule) {
+  return Array.from({length: n}, (_, i) => ({
+    pos: start + axis * (pitch * i),
+    flipped: polarityRule(i),     // P=2 时 (i/P)%2===1
+  }));
+}
+
+// 编号规范化（改排列后保持电气等价）
+// 从 startCorner 起沿 rowDir 蛇形重排 1..N，不改变 cell.id
+function normalizeNo(pack) { ... }
+```
+
+### 8.2 串并联走线（**最关键**）
+
+**分两步：先在二维极柱图里解拓扑与路由，再映射成三维铜排。**
+
+```ts
+// ── 第一步：建图 ──
+nodes = cells.flatMap(c => [
+  { id: `${c.id}:+`, cellId: c.id, pole: '+', p2: plusPos2D(c) },   // 极柱在顶面的二维坐标
+  { id: `${c.id}:-`, cellId: c.id, pole: '-', p2: minusPos2D(c) },
+])
+
+// ── 第二步：定序（蛇形）──
+seq = sortByNo(cells)   // 编号已由 normalizeNo 保证是从 startCorner 起的蛇形
+
+// ── 第三步：解拓扑 ──
+if (mode === 'series-first') {
+  for (i = 0; i < seq.length - 1; i++)
+    edges.push(series(seq[i]['-'], seq[i+1]['+']))
+} else {
+  groups = chunk(seq, P)
+  for (g of groups) {
+    g.forEach(c => edges.push(parallel(c['+'], g[0]['+'])))
+    g.forEach(c => edges.push(parallel(c['-'], g[0]['-'])))
+  }
+  for (i = 0; i < groups.length - 1; i++)
+    edges.push(series(groups[i].at(-1)['-'], groups[i+1][0]['+']))
+}
+// 双并后串：flipped 已让相邻两颗极性相反，跨接自然形成「桥」
+
+// ── 第四步：路由（二维）──
+occupied = [[], [], []]          // 三层走线平面，记录已被占用的二维线段
+for (e of edges) {
+  a = e.from.p2; b = e.to.p2
+  kind = decide(a, b)            // 'straight'(同一行相邻) | 'jump'(跨 N 位) | 'bridge'(跨电芯)
+  level = pickLevel(a, b, kind, occupied)      // 与已有线段相交则升一层，最多 3 层
+  path2 = buildPath2(a, b, kind, level)        // 直条 / 直线跨接 / U 型 / Z 型
+  occupied[level].push(segment(a, b))
+  e.level = level; e.path2 = path2
+}
+
+// ── 第五步：映射成三维 ──
+busbar = edges.map(e => extrude(e.path2, {
+  z: poleZ(e) + levelHeight[e.level],   // + 抬升高度
+  width: widthOf(e),                    // 默认 20mm，可按载流改
+  thickness: 0.3,                       // 镍片 0.3 / 铜排 1.0
+}))
+```
+
+**边界情况必须处理（否则用户一用就崩）：**
+
+| 情况 | 处理 |
+| --- | --- |
+| 行尾折返 | 蛇形自然处理；但要检查折返段是否与相邻行干涉 → 抬升 |
+| 跨 2 行 | 走 Z 型，抬到 Level 1 |
+| 跨层（上下层之间） | 走 `side-wrap`（从侧面绕下）或 `slot`（穿过隔板开孔） |
+| 双并后串 | 相邻两颗 `flipped`，跨接件长度 = 2 × 节距，走 Z 型 |
+| 用户删了某条 | 记进 `overrides.removed`，重算时跳过，**不重排其余** |
+| 层数不够（3 层还撞） | 不出几何，返回 `error: 'routing-congested'` + 建议改布局；UI 用一个黄条提示，不弹红错 |
+
+**回归测试集（必须先写测试再写实现）**：
+
+```
+4S1P 单层 / 8S1P / 12S1P / 13S1P / 16S1P / 20S1P / 24S1P
+8S2P / 16S2P / 24S2P / 24S3P
+双层：12S1P + 12S1P（侧绕 / 穿孔）
+方形端子 / 圆形端子
+极性：全部正常 / 双并后串
+```
+
+每组断言：① 每颗电芯的 + 与 - 都被恰好连到 1~2 条边 ② 串联链是单一通路（无环、无断） ③ 总正总负各只有 1 个出口 ④ 无同层线段相交。
+
+> **这套测试是走线模块的存在前提。没有它，改一次代码就是一次赌博。**
+
+### 8.3 箱体变形与开孔跟随
+
+```ts
+function resizeEnclosure(doc, newInner) {
+  for (const panel of doc.enclosure.panels) {
+    const oldW = panel.w, oldH = panel.h;
+    panel.w = newInner[panel.axisW]; panel.h = newInner[panel.axisH];
+
+    for (const f of cutoutsOf(panel)) {
+      switch (f.anchor) {
+        case 'left':     f.uv[0] = f.marginU; break;
+        case 'right':    f.uv[0] = panel.w - f.marginU - f.w; break;
+        case 'center-h': f.uv[0] = (panel.w - f.w) / 2; break;
+        case 'free':     f.uv[0] *= panel.w / oldW; break;   // 比例缩放
+        // v 方向同理
+      }
+      // profile 是归一化的，尺寸不随面板变 —— 这一点保证「孔不会被拉变形」
+    }
+  }
+  // 内部包体按 clearance 重新定位；组内相对关系不变
+  for (const pack of doc.packs) reposition(pack, doc.enclosure.clearance);
+}
+```
+
+**"拖大拖小跟着变形、孔不乱"就这一件事：特征存 UV + 锚定，不存世界坐标。**
+
+### 8.4 展开与 DXF
+
+```ts
+// 展开：以底板为基准，四边向外展开，盖板接在后板外侧
+function unfold(enclosure): Flat {
+  const { w, d, h } = enclosure.inner;
+  const t = enclosure.wall, R = enclosure.bendRadius;
+  const bd = (theta) => 2 * (R + t) - (Math.PI/180) * Math.abs(theta) * (R + K * t);  // 折弯扣除
+  return {
+    outline: [
+      { panel: 'bottom', x: 0,         y: 0,      w: w,       h: d },
+      { panel: 'front',  x: 0,         y: -h + bd, w: w,      h: h },
+      { panel: 'back',   x: 0,         y: d,      w: w,       h: h },
+      { panel: 'left',   x: -h + bd,   y: 0,      w: h,       h: d },
+      { panel: 'right',  x: w,         y: 0,      w: h,       h: d },
+      { panel: 'top',    x: 0,         y: d + h - bd, w: w,   h: d },   // 盖板
+    ],
+    bends: [ /* 每条折弯：起点、方向、角度90、R、K */ ],
+  };
+}
+
+// 孔位映射：面板局部 UV → 展开图平面坐标，**跨折弯时加上对应补偿**
+function mapHole(f, panelRect, bends) {
+  const local = [f.uv[0], f.uv[1]];
+  const p = [panelRect.x + local[0], panelRect.y + local[1]];
+  return p;   // 若孔在折弯线上，报错并要求用户挪开
+}
+```
+
+**DXF 输出（R12 ASCII，单位 mm）：**
+
+```
+LAYER  OUTLINE     → 外轮廓（激光切割）
+LAYER  CUT         → 孔（激光切割）
+LAYER  BEND        → 折弯线（**必须单独层，激光机设成不切**）
+LAYER  ANNOTATION  → 尺寸文字（可选，导出给车间时可关）
+```
+
+**工艺槽（角部避让）**：方箱四角必须开圆角槽，否则折弯撕裂。参数化生成：`relief = r = t * 1.5`，位置在四个折弯交点。
+
+> 文档里必须写一句给用户看的话：「首次使用请先试折一块，量出实际展开尺寸后回填 K 因子」。这不是免责，是工程上真实需要标定。
+
+---
+
+## 9. 性能预算与对策
+
+| 场景 | 目标 | 做法 |
+| --- | --- | --- |
+| 首屏 | 2s | 电芯库 JSON 懒加载；视口先出网格再出模型 |
+| 2000 电芯 | 60fps | InstancedMesh + 编号单 draw call |
+| draw call | ≤ 40 | 按「几何原型 + 材质」合批 |
+| 拖动 | 16ms/帧 | 幽灵复用 geometry；重建分片（4ms/帧） |
+| 走线 | 300ms | Worker + rev 防乱序 |
+| 干涉 | 200ms | 空间哈希，拖动时只查邻域 |
+| 展开 | 50ms | Worker，只在导出时算 |
+| 内存 | < 400MB | 原型几何缓存上限 200 个；释放被替换的 BufferGeometry（**必须手动 dispose，这是 three 最常见的泄漏点**） |
+
+**必须要做的三件事：**
+1. 所有 `geometry`/`material`/`texture` 替换前 `dispose()`。写一个 `ResourceLedger` 统一管理。
+2. `renderer.info` 在开发环境常驻显示（draw call、三角数、纹理数），超预算就在控制台红字警告。
+3. 加一个 `?perf=1` 的压测入口：一键生成 2000 颗电芯，跑帧率统计。
+
+---
+
+## 10. 文件、存储、Platform 抽象
+
+```ts
+// io/platform.ts —— 壳可替换的唯一接口
+export interface Platform {
+  kind: 'web' | 'tauri';
+  openProject(): Promise<{ name: string; json: string } | null>;
+  saveProject(name: string, json: string, as?: boolean): Promise<string | null>;
+  exportFile(name: string, blob: Blob): Promise<void>;
+  pickDirectory?(): Promise<string | null>;
+  copyText(t: string): Promise<void>;
+  print?(): void;
+}
+```
+
+| 能力 | Web 实现 | 将来 Tauri |
+| --- | --- | --- |
+| 打开 | `<input type=file>` | 原生对话框 |
+| 保存到原文件 | File System Access API（Chrome/Edge） | 原生 fs |
+| 保存（Safari/Firefox 回退） | Blob 下载 | — |
+| 批量导出 DXF | 逐个下载 + 提示；或打包 zip（`fflate`） | 选目录写多个文件 |
+
+**存储**：`localStorage` 只存 UI 偏好（面板折叠、标注开关）；工程存 IndexedDB（`idb-keyval`）+ 自动保存每 30s，保留最近 5 个快照。**不上传任何东西。**
+
+**.packproj 格式**：纯 JSON（gzip 后通常 < 200KB），文件名带版本，例如 `72V60Ah-两轮.packproj`。选 JSON 不选二进制，是为了让用户敢备份、能 diff、坏了能手工修。
+
+---
+
+## 11. 实施计划（Web 版，按自然月）
+
+### 2027-01 · M1｜把「拖一下」做出来
+
+**这一段做完，就已经有可演示的东西了。**
+
+| # | 任务 | 交付 |
+| --- | --- | --- |
+| 1 | Vite + TS + React + three + zustand + Vitest 脚手架 | 跑起来 |
+| 2 | `Viewport`：renderer/相机/光照/环境贴图/网格/阴影 | 一个好看的深色空场景 |
+| 3 | 箱体：长方体输入 + 半透明约束盒 + 六向余量 + 面手柄拖拽 | C1/C2/C3/C6 |
+| 4 | 电芯库：30 型号 JSON + 选电芯弹窗（品牌/参数/关键词/自定义/端子） | B1–B9 |
+| 5 | 电芯几何：壳+顶面+极柱合并 + InstancedMesh + 编号图集 | D1 可见 |
+| 6 | **自研 Gizmo**：绿/红/蓝三色 + 屏幕恒定大小 + hover | 手感成立 |
+| 7 | **拖绿箭复制**：整步吸附 + 幽灵 + 浮动标注 + 一次性提交 Command | D2 |
+| 8 | 移动 / 旋转 / XYZ 阵列 / 双并后串翻转 | D3/D4/D7/D8 |
+| 9 | Command + undo/redo（≥ 50 步） | A3 |
+| 10 | 底部提示条 + 右侧参数面板骨架（可折叠分组） | 帧 1 的形态 |
+
+**验收**：打开浏览器 → 输入 400×300×200 → 拖一颗电芯 → 拖绿箭拉出 24 颗 → 每颗编号正确 → 撤销 20 步不崩 → 帧率 ≥ 55。
+
+### 2027-02 · M2｜连电与包覆
+
+| # | 任务 | 交付 |
+| --- | --- | --- |
+| 1 | 拓扑求解（先并后串 / 先串后并）+ 40 组回归测试 | F1 正确 |
+| 2 | 二维路由 + 三层抬升 + 三维挤出 | F6 |
+| 3 | 总正/总负引出、单条删除、宽度/层高手改 | F2/F3 |
+| 4 | 保护板：自动选面 + 吸附 + 垫环氧板 + 可旋转改尺寸 | G1/G2/G3 |
+| 5 | 包板贴棉合箱 + 厚度独立设置 | I1/I2 |
+| 6 | 剖切 + 透明度 + 标注总开关 | I3/J5/J3 |
+| 7 | 干涉检查（Worker）+ 干涉高亮定位 | K1 |
+| 8 | 电气自检：S/P、总压、容量、能量 | E2/K3 |
+
+**验收**：24S3P 双层包，从零到走线正确 + 干涉无报错，≤ 5 分钟；改编号后走线自动重算且不交叉。
+
+### 2027-03 · M3｜出图与工程化
+
+| # | 任务 | 交付 |
+| --- | --- | --- |
+| 1 | 孔板几何（2D 布尔 + earcut + 侧壁）+ 元器件开孔 | H1 |
+| 2 | **开孔图 2D 预览器**（Canvas 绘制轮廓 + 标注 + 标尺） | H2（视频里的关键一步） |
+| 3 | 展开算法 + K 因子 + 工艺槽 + 跨折弯孔补偿 | L1 |
+| 4 | DXF writer（R12，4 图层，mm）+ 单测（与手算比对） | L1/L2 |
+| 5 | BOM / 连接片清单 CSV | L3 |
+| 6 | 工程文件存/读 + 自动保存 + 5 个快照 | A1/A2 |
+| 7 | 预设（**参数级勾选**保存，可导出分享） | L6 |
+| 8 | 截图（带/不带标注，2× 超采样） | L5 |
+
+**验收（硬指标）**：用导出的 DXF 实际切一块 1.5mm 冷轧板并折弯，装电芯能合盖，对角线误差 ≤ 0.5mm。
+
+### 2027-04 · M4｜打磨
+
+T 型/L 型仓、层间隔板自动、元器件库扩到 20 个、性能回归（5000 颗）、Playwright 冒烟、`?perf=1` 压测入口、Tauri 套壳探路（不做交付）。
+
+---
+
+## 12. 动手顺序（第一周就该看到画面）
+
+不要按模块顺序写，按「一条竖切」写：
+
+```
+Day 1   脚手架 + 空场景（深色 + 网格 + 光照）
+Day 2   一个盒子摆进去 + 相机控制 + ViewCube
+Day 3   一颗电芯的几何（壳+极柱+编号）
+Day 4   InstancedMesh 铺 24 颗 + 编号图集
+Day 5   三色 Gizmo + hover
+Day 6   拖绿箭复制（幽灵 + 吸附 + 标注）
+Day 7   录像发给懂行的人看，问一句：「这样拖，对不对？」
+```
+
+第 7 天那个录像，比写文档更能决定后面三个月的方向。
+
+---
+
+## 13. 风险清单
+
+| 风险 | 触发信号 | 预案 |
+| --- | --- | --- |
+| 走线在真实拓扑上崩 | 测试集里出现环/断链 | 立刻降级为「模板驱动」：内置 8/13/16/20/24 串的标准蛇形，选串数直接套 |
+| 拖拽手感达不到视频 | 幽灵卡顿、吸附抖动 | 幽灵降级为「只显示数量，不显示实例」；吸附阈值调大 |
+| 展开图车间不认 | 折弯后差 2mm 以上 | 提供 K 因子/折弯扣除手工输入 + 试折标定流程 |
+| 电芯库数据不准 | 用户反馈尺寸对不上 | 每个型号标注数据来源；允许用户覆盖 |
+| Safari 上体验差 | File System Access 缺失、WebGL 性能 | 明确支持 Chrome/Edge；Safari 只保证能看能算不能存回原文件 |
+| 范围蔓延 | M3 还没闭环就想做动画 | 严守 P0 清单，M4 之前不碰装配动画、不做多包对比、不做账号 |
+
+---
+
+## 14. v0.2 落地纪要（多包改造后的真实架构）
+
+v0.1 是「一个工程 = 一个电芯包」，v0.2 改成「一个工程 = 箱体 + 多个包」，以支持视频里的**阶梯仓**（一个电池仓内放多个不同尺寸的包）。以下是实际落地的差异，与上文冲突处以本节为准。
+
+### 14.1 数据模型
+
+```
+Doc   { version:2, name, enclosure, library:CellType[], packs:Pack[], activeId:Id,
+        view:{ clip, explode, showNumbers, showBars } }
+Pack  { id, name, visible, origin:Vec3, typeId, gap, parallel, cells:Cell[],
+        epoxy{enabled,t}, foam{enabled,t}, bms{enabled,auto,size,thickness,panel,uv},
+        barW, barT, removedBars:string[], manualEdges:ManualEdge[] }
+Enclosure { w,h,d, wall, clearance{six}, six, visible, shell{enabled,t,opacity}, cutouts:[] }
+ManualEdge { id, from:{cellId,pole}, to:{cellId,pole} }
+```
+
+要点：
+
+- `Cell.pos` 是**包局部坐标**（包中心为原点、底面 y=0）；`pack.origin` 是世界偏移。渲染时 `instance.matrix = translate(origin) * local`，拾取时反向减去 origin。这样移动包只改一个向量，不用碰几百颗电芯。
+- 走线/端子/干涉全部在**仓坐标**里算（`PackDerived.bbox` 已带 origin），避免两套坐标系互相污染。
+- 自动编号：`renumber` 行优先 + 蛇形，`flipped = floor(i/parallel) % 2 === 1`，极性由 flipped 决定（+ 在 +Z 还是 −Z）。
+- 手动连线与自动拓扑合并：`buildTopology` 先按编号生成组内并联 + 组间串联，再叠加 `manualEdges`（同一对极柱去重），最后交给 `electrical` 判连通与串并一致性。
+
+### 14.2 多包的空间策略
+
+| 操作 | 行为 |
+| --- | --- |
+| 新增一层包 | `placeBeside()` 放到当前并集的最右（+X），形成阶梯仓；随后 `centerAll()` 把并集重新居中到箱心 |
+| 层高/型号变化 | `refit()` → 若超界就 `growToFit()`（只涨不缩），不自动缩箱以免误伤用户设的尺寸 |
+| 手动「箱体贴合电芯包」 | 按六向余量重新收边，允许缩小 |
+
+### 14.3 交互层新增
+
+- **阵列拖拽**：X / Z 两个箭头贴在包顶面上方 10mm，拖动时按节距吸附、显示幽灵 + 「×N mm」浮动标注，松手一次提交（一次 undo 撤销）。
+- **接线模式（W）**：射线拾取优先级 **端子 > 铜排 > 空白**。点端子 A 记起点（数据放 `body.dataset.wire`，供调试与自动化验证），点端子 B 建边；点铜排删单条；点空白取消。
+- **装配动画**：`setExplode(t)` 用正弦往返（约 2.4s 拆开再合箱），上盖单独抬起，各包按层错开。
+- **截图**：`renderer.domElement.toDataURL` + 2 倍 pixelRatio，无 UI 叠加。
+
+### 14.4 类型与单位
+
+- 内部一律 **mm**；界面提供 mm ⇄ cm 显示开关（换算只发生在输入框边界）。
+- `CellType.form` 四态驱动几何：`prism`（方壳带顶盖）/`cylinder`（圆柱带极柱帽）/`pouch`（软包带极耳边）/`blade`（刀片长条）。
+
+### 14.5 验证现状
+
+- `npx tsc --noEmit` 干净；`npx vitest run` 18 条全绿（编号极性、手动连线去重、电气汇总、展开尺寸、DXF 结构、干涉/容纳/并集包围盒、BOM、工程往返）。
+- 浏览器实测通过：多包并排 + 自动扩箱 + 包数变化自动 fitView、单击选中、剖切、爆炸/播放装配动画、2D 展开预览、DXF 导出、预设保存、接线模式端子拾取与手连、自定义型号创建并应用。
+- 遗留：`截图` 在自动化环境下会触发浏览器「多次下载」权限提示（人工点一次即可）；`包覆件单独开孔`、`T/L 型仓`、`元器件库`、`装配动画导出视频` 未做，见 `05-1比1对齐清单（v0.2）.md`。
+
+---
+
+## 15. v0.3 落地纪要
+
+四块能力补齐，架构上没有新增分层，只在「数据模型 → 纯函数 → 渲染/表单」三层里各加一段。
+
+### 15.1 元器件与联动开孔
+
+- `Enclosure.parts: Part[]`，`Part{kind, panel, uv, size[宽,高], depth, cut}`；`PART_SPECS` 定义 6 类默认尺寸与开孔形状（矩形/圆）。
+- **联动开孔不改 doc**：`effectiveCutouts(enc)` 在派生层把手绘孔和 `part.cut` 生成的孔合并，`Derived.cutouts` 是唯一真相 —— 外壳开孔、2D 预览、DXF、BOM 全部读它，因此不会出现「零件删了孔还在」的脏数据。
+- 渲染：元器件用面板矩阵（`panelDefs(enc, 0)`）做局部坐标 → 世界变换，只往腔内偏 `-depth/2`，上盖件随 `explode` 一起抬。
+- 校验：`partOverflow` 判越出面边界，`partHitsBox` 判与电芯包并集包围盒干涉。
+- 新增件落位：同面板按 u 依次排开、排满换行，不叠件。
+
+### 15.2 编号手改 + 走线方向
+
+- `Cell.lockNo`：设了就固定该号，`renumber` 先收齐锁定号，再把自动号顺延跳过已占号 —— 改一颗不会把别人打乱，删掉一颗不会留空号。
+- `Pack.route{start, axis}`：`orderCells` 按「起始角 → 行/列」排序，行内蛇形；编号顺序即走线顺序，所以改走向等于改走线。
+
+### 15.3 折弯补偿
+
+- `bendAllowance(enc) = (π/2)(r + K·t)`，默认 r=1mm、K=0.42、t=板厚。
+- 展开图在相邻面板之间插入宽度 A 的补偿带：整体尺寸 `2H+W+2A × 2H+2D+3A`，折弯线画在补偿带中线，开孔坐标随面板原点一起平移。
+- `A=0` 时退化回「净内腔展开」，老工程读进来结果不变。
+
+### 15.4 装配动画导出
+
+- `Viewport.recordAssembly(ms)`：`canvas.captureStream(30)` + `MediaRecorder`（优先 vp9），同时 `playAssembly()` 跑一轮正弦爆炸/合箱，2.8s 后收流，直接下载 webm。
+- 实测环境（Chrome 内核）`MediaRecorder` / `captureStream` / `vp9` 均可用。
+
+### 15.5 验证
+
+`npx tsc --noEmit` 干净；`npx vitest run` 23 条全绿（新增：折弯补偿尺寸、元器件联动开孔数、列优先走向、锁定编号重排）；`npm run build` 通过。浏览器实测：默认工程带显示屏且前板开出对应孔、连续加接插件/泄压阀自动排开、展开图 809.8×1632.7mm（含 2.89mm 单折补偿）/ 4 孔 5 折弯、选中一颗改号为 1 后其余自动顺延且铜排跟着重连、走向切「列优先」编号重排。
+
+## 16. v0.4 实现纪要（包覆件、框选、参考件）
+
+### 16.1 上盖板与层间隔板
+- 数据：`Pack.cover { enabled, t, vent { enabled, kind: 'circle'|'rect', d, w, h } }`、`Pack.divider { enabled, t }`，默认都开。
+- 渲染：上盖用 `plateWithHoles(w, d, holes, t)` 在包顶挤出一块板，`rotateX(-π/2)` 放平；泄压阀孔直接用 earcut 三角化，圆孔用 40 段折线近似。层间隔板只有 `PackDerived.stacked`（上方还有可见包）为真时才画。
+- 材质：新增 `Mats.cover`（0xcfd8c0，opacity 0.3、`depthWrite:false`），保证铜排与编号仍可见。
+- BOM：多出「上盖板」「层间隔板」两行，备注区分「带泄压阀开孔 / 整板」。
+
+### 16.2 视口框选
+- `Mode` 增加 `'box'`：`onDown` 里先做 `pickCell()`，**未命中电芯且按住 Shift** 才进框选（避免抢走「Shift 点电芯加选」）。
+- 拖拽期间用一个绝对定位 DOM（`.box-sel`）画矩形；`onUp` 把每颗电芯中心（含包偏移与爆炸抬升）`project` 到屏幕，落在矩形内的进选区。
+- 与工具栏左侧的 `hooks.onSelect` 共用一条通路，所以框选后可继续翻转/删除/旋转。
+
+### 16.3 参考件导入
+- `Viewport.loadReference(file)` 按扩展名动态 import `GLTFLoader / STLLoader / OBJLoader`（Vite 自动分包，主包只多 ~50 kB，且仅在真的导入时才加载）。
+- 统一换成半透明灰 `MeshStandardMaterial`（opacity 0.32、`depthWrite:false`），落地到原点并让底面贴 y=0；`setReferenceScale(k)` 调比例，`clearReference()` 释放几何。
+- 参考件只存在于会话内，不进 doc（避免把二进制塞进 JSON 工程）。
+
+### 16.4 阵列改为直接输列数/行数
+- `store.resizeGrid(cols, rows)` 调 `relayout()`，等价于视频里的「拖角点缩放阵列」，但不做 3D 手柄。
+- 注意：`relayout` 用未旋转的 `pitch()` 排布，若电芯存在 `rot=90`，正交方向节距会算错——当前 UI 不对单颗改旋转 90° 后重排，暂不影响。
+
+### 16.5 导出视频优先 mp4
+- `MediaRecorder.isTypeSupported('video/mp4;codecs=avc1…')` 命中就用 mp4，否则退回 vp9 webm；文件名后缀跟 `blob.type` 走。
+
+### 16.6 验证（浏览器实测）
+- 上盖板 + 圆孔泄压阀在顶视图可见孔洞；顶层包存在时下层包出现「已生成隔板」提示。
+- Shift 在空白处拖满画布 → 状态栏「框选 12 颗电芯」、底部「已选 12」、电芯高亮。
+- `ref-cube.stl` 上传后顶栏出现「ref-cube.stl × 1 移除」小条，模型以半透明灰渲染。
+- 列数 4→5 后自动重排 15 颗、箱体自动扩到 376×219×534。
+- 单测 25 条全绿，`npm run build` 通过。
+
+## 17. v0.5 纪要（异形仓 / 线缆 / 拖壁手柄 / 电气小项 / GIF）
+
+### 17.1 T/L 型异形仓（主箱 + 扩展仓拼焊）
+- 数据：`Enclosure.ext { enabled, side: 'px'|'nx'|'pz'|'nz', w, d, align: 'corner'|'center' }`。**不引入多边形轮廓**，仍保持「主箱 = 单一 W×H×D」的简单模型，异形靠一个矩形扩展仓拼上去，几何与出图都可控。
+- `enclosure.ts`：`bays(enc)` 返回 `{ main, ext, extCenter }`（矩形 XZ 范围）。`corner` 贴主箱边（x0 = W/2 − w 或 −W/2），`center` 主轴居中；`w` 会被夹到主箱对应边宽，避免伸出去。
+- 容纳判定：`fitCheck` 在有扩展仓时改成「每个包的整体 AABB 必须整个落在 main 矩形或 ext 矩形内」+ 原 Y 向余量检查，不再要求落在主矩形内。
+- 外壳：`buildShell` 先按 `bays` 建扩展仓 5 面板（靠主箱那面 skip），主箱对应面板若被开口则用 `openingStrips()` 把该面板拆成左右两条、中间整段掏空当通道，UV 按开口中心重映射。
+- 出图：`unfoldParts(enc, cutouts)` 返回 `[主箱, 扩展仓?]`；主箱展开图追加备注「与扩展仓拼焊：某面开 w×H 通过孔 + L/T 型」，扩展仓用 `unfoldExt()` 出 T 形四面板（底 + 左右 + 外侧板，3 条折弯线）。`FlatPanel.label` 可覆盖默认面板名（扩展仓「外面」显示为「外侧板」）。
+- DXF：`flatsToDxf(flats, title)` 把多件按 gap=60 并排拼到一张图，`notes` 逐行写 TEXT。
+
+### 17.2 内部线缆（总正/总负 → 保护板）
+- 数据：`Pack.cable { enabled, d }`（默认开、Ø12），派生 `PackDerived.cables: CablePath[]`。
+- `buildCables()`：只在「开了 BMS + 存在 leadPlus/leadMinus + cable.enabled」时生成两条；路径 5 点 = `极柱顶 → 抬起 24mm → 顶面上方斜走 → BMS 板上缘收口 → BMS 面中心`，最后一段沿板面下探，避免从正上方直插电芯。
+- 渲染：`CatmullRomCurve3(pts, false, 'catmullrom', 0.35)` + `TubeGeometry(28, d/2, 8)`，红 `0xd8453c` 总正 / 黑 `0x22262d` 总负。
+- BOM：新增「保护板线缆 Ø{d}mm 硅胶线」行，数量 = 折线总长（mm），备注「估算，含弯曲余量需另加 10%」。
+
+### 17.3 拖箱壁手柄
+- 视觉：五个面中心的小立方（+X/−X/+Z/−Z/顶面），默认隐藏，顶栏「箱体」按钮开启；`depthTest:false` + `renderOrder:999` 保证不被外壳吞掉。
+- 交互：`pickWallHandle()` 只对 handles 组做 raycast，且在 gizmo/电芯拾取**之前**判定；`Mode` 增加 `'wall'`，拖动时射线与该面法向平面求交，按 5mm 吸附换算成 `w = 2|x|`（X/Z）或 `h = y`（Y），内腔对称扩张。
+- 撤销：`beginEncDrag()` 存箱体快照 → `previewEnc()` 过程中不入历史（只 `rev+1` 重渲染）→ `endEncDrag()` 用快照压一次 past，所以一次拖动只占一条撤销。
+
+### 17.4 电气小项
+- `Pack.poleSame`：打开后 `renumber()` 里 `c.flipped = false`，即所有电芯极性同向（不随并数翻转）；关掉回「每隔 P 颗一翻」。
+- `Pack.lead { plusNo, minusNo }`：`buildBars()` 里总正/总负的落点电芯可指定编号（null → 首/末），填 0 视为自动。
+
+### 17.5 GIF 导出
+- `Viewport.recordGif(ms=2400, fps=20)`：`playAssembly()` 后按 50ms 节拍 `drawImage(canvas)` 到 720px 离屏画布、抓 `ImageData`，再 `await import('gifenc')` 逐帧 `quantize(128)` + `applyPalette` + `writeFrame`，首帧 `repeat: 0` 循环。
+- 不做 `MediaRecorder` 转 GIF（无 ffmpeg.wasm），纯前端编码，产物一般 1–3 MB。
+
+### 17.6 验证
+- 单测 34 条全绿：新增线缆 2 条、极柱同侧、总正/总负落点、L/T 型坐标与展开双件、`flatsToDxf` 多件。
+- 浏览器实测：L 型仓 3D 出现扩展仓凸起、展开图弹窗「主箱 / 扩展仓」双 tab、扩展仓显示「外侧板」；开「箱体」拖顶面手柄后状态栏「箱体尺寸已更新」且箱体高度随之变化；线缆在默认 Ø12 下从总正极柱抬起、沿顶面走到 BMS 板上缘收口。
+- gifenc 的编码链路在 Node 侧用同参数跑通（输出合法 GIF89a），浏览器下载路径未实测（会触发多次下载确认）。
+
+### 17.7 拖壁手感修正（踩坑记录）
+- 第一版用「射线 × 该面法向平面」求交点，**平面法向就是被拖的轴**，交点的该轴坐标恒定，等于永远拖不动（读出来只有初始值）。
+- 第二版改成屏幕空间标定：把该面「向外」方向 60mm 的段投影到屏幕取单位向量，再取鼠标位移在该方向上的投影 × 1mm/px，5mm 吸附。手感偏「1px ≈ 1mm」，配面板精确输入足够。
+- **另一个坑**：`beginEncDrag` 最初写成 `set((s) => { s.wallStart = structuredClone(s.doc.enclosure) })`，immer draft 不能 `structuredClone` → 抛 `DataCloneError`，异常把 onDown 后半段（记录起始尺寸/起始点）整段跳过，表现为「怎么拖都跳到 493mm」。改为先 `clone(get().doc.enclosure)` 再 set 后正常。
+
+### 17.8 剖切连续推进 + 装配分步
+- 出图区新增「剖切位置」滑杆（0–1，`doc.view.clip`），100% 视为关闭，保留原来的一键「剖切一半 / 取消剖切」。
+- `playAssembly()` 的爆炸曲线从 `sin(πt)` 改成三段：`t<0.225` 先抬上盖到 0.42 → `t<0.5` 再分层到 1 → 后半段两级 ease 回 0，实现「抬盖 → 分层 → 合箱」的分步观感；`recordAssembly` / `recordGif` 都走同一条曲线，所以导出的视频与 GIF 也是分步的。
+
+### 17.9 尺寸标注与 STEP 参考件
+- **尺寸标注**（`rebuildDims()`，顶栏「标注」开关）：在箱体外侧画三条尺寸线（W 沿 X 贴 −Z、D 沿 Z 贴 +X、H 沿 Y 在 +X/−Z 角），两端加短勾；文字用 canvas 生成纹理贴到 `Sprite`（`depthTest:false` + `renderOrder:998`，保证不被箱体吞掉）。偏移量取 `max(40, 最大边 × 12%)`，随箱体放大自动外移；`setDims(v)` 控制整体显隐，默认开。
+- **STEP 参考件**：接 `occt-import-js`（OpenCascade 编译成 wasm，7.3MB）。`import('occt-import-js')` 与 `import('...wasm?url')` 一起动态加载，`locateFile` 指到 Vite 产出的 hashed wasm；`ReadStepFile` 返回的 `meshes[]` 逐条转 `BufferGeometry`（有 normal 用它，没有就 `computeVertexNormals`）。wasm 单独成文件，主包只多 ~1.6kB 的胶水代码。
+- **已知不足**：手搓的两个最小 STEP 样例（简化 BREP / 完整 BREP 但 6 个面共用一个 PLANE）都读出 0 个 mesh，说明 occt 对不规范几何不给面；已加「`meshes.length === 0` 视为失败」的保护，提示语改成「支持 glb / gltf / stl / obj / step」。真实工业 STEP 需再验一轮。
+
+## 18. v0.6 纪要（五向阵列拖拽）
+
+### 18.1 从两向到五向
+原实现只有两支箭头：`+X`（绿）和 `+Z`（蓝），且 `arraySteps` 用 `Math.max(0, steps)` 钳死，只能往正方向长。视频原版的观感是「上下左右都能拖一下就复制」，所以这轮改成五向：
+
+| 箭头 | 颜色 | 语义 | 数据落点 |
+| --- | --- | --- | --- |
+| 左右两侧各一支 | 绿 `#37e08a` | `±X` 加列（X = 电芯厚度方向） | `duplicateAlong('x', n, ±1)` |
+| 前后两侧各一支 | 蓝 `#35c8e8` | `±Z` 加行（Z = 电芯宽度方向） | `duplicateAlong('z', n, ±1)` |
+| 顶面后角一支 | 红 `#e0574d` | `+Y` 向上叠层（同包内多层电芯） | `arrayUp(n)` |
+
+`GizmoDir` 由 `'x' | 'z'` 改为 `'x+' | 'x-' | 'z+' | 'z-' | 'y+'`；箭头模型统一按「朝 +X」建模，再用 `rotation.set` 摆到目标方向（`−X` 转 π、`+Z` 转 −π/2、`−Z` 转 +π/2、`+Y` 转 +π/2 绕 Z），拾取时用「世界四元数 × (1,0,0)」反推指向，一套代码复用五个方向。
+
+### 18.2 负方向怎么长
+抽了个纯函数 `layout.buildArrayCells(pack, type, axis, n, sign)`：
+- 正方向取 `max(pos[axis])` 那一层当种子，负方向取 `min(pos[axis])` 那一层，往对应方向按节距（`t+gap` / `w+gap`）铺 n 层；
+- `axis=1`（Y）特殊：种子是**整包全部电芯**，节距是 `type.h + gap`，即「整层叠上去」；
+- 返回新增电芯数组，`store.duplicateAlong` / `store.arrayUp` 只负责 push + `centerPack` + `renumber` + `refit`，**一次 `commit` 一条历史**，撤销是一步。
+
+### 18.3 三个踩到的坑
+1. **箭头被半透明箱壁盖住**：箭头原本用不透明材质 + `depthTest:false` + `renderOrder:950`，但箱壁是 `transparent`，透明队列永远画在不透明队列之后，所以壁还是压住了箭头。改成箭头材质也带 `transparent:true`（`opacity:1`）进入同一队列，靠 `renderOrder` 才真正压住。
+2. **箭头位置在箱体内部**：原来按「包包围盒 + 10mm」放箭头，箱子比包大时箭头就落在箱内被壁包住。改成 `max(包包围盒, 箱体内腔半尺寸)`，再外推 26mm、抬高到 `max(包顶, 箱顶)+14`，箭头整体浮在箱体外廓之外；四个水平箭头再沿各自正交方向错开 0.9 个节距，避开尺寸标注文字牌。
+3. **Y 向拖不动**：最初沿用「射线 × 水平面」+ 世界节距算层数，而层高 `h+gap ≈ 215mm`，在默认视角下屏幕只占 ~150px，鼠标拖满一屏也就 0.7 层，永远 `round` 到 0。改成**像素步距**：`onDown` 时把 `g.position` 与 `g.position+(0, 层高, 0)` 投到屏幕取像素差，`steps = round((downY - curY) / 该像素差)`，这样与缩放/视角解耦，拖多少像素就直观对应几层。
+
+### 18.4 交互细节
+- 拖动中继续用幽灵实例（`drawGhost`）预览，Y 向预览是整包复制一层；浮动标注显示「×N　mm」。
+- 提示语按方向分化：`沿 +X 复制 2 列（128 mm）` / `沿 −Z 复制 1 行（156 mm）` / `向上叠 1 层`。
+- Y 向提交后自动 `fitView()` 一次（内高剧变，避免箱体顶出画面）；水平方向不打断视角。
+- 底部快捷键提示改成「拖绿/蓝/红箭头阵列复制（±X / ±Z / 向上叠层）」。
+
+## 19. v0.6 续：角点拉伸 + DXF 参考线
+
+### 19.1 角点拉伸（补上 D5）
+- 包顶面四角各放一枚琥珀色小方块（`cornerHandles`，`depthTest:false` + `renderOrder:952`），尺寸随节距缩放（`max(14, min(px,pz)*0.2)`），抬到电芯顶面之上 16mm。
+- **拾取不能用精确 raycast**：手柄在屏幕上只有十几像素，`intersectObjects` 十有八九打空，于是又被后面的 `pickCell()` 抓走，表现为「想拉角点却把电芯拖走了」。改成屏幕空间判定——把四个角点中心 `project()` 到屏幕，20px 内取最近的那个。
+- 拖动时进 `mode='corner'`：用顶面水平面求交，`cols = round((2|x| + gap)/px)`、`rows = round((2|z| + gap)/pz)`（包是居中的，所以用绝对值×2），并画一个按节距算出的黄色矩形框预览占位，浮动标注显示「6 × 3」。
+- 松手才 `resizeGrid(cols, rows)` 一次，**一次拖动 = 一条撤销记录**，不会每帧往历史里塞。
+
+### 19.2 DXF 电芯参考线
+- `Flat` 增加可选 `refs: Vec2[][]`，只作参考，**不进 `outline` / `holes`**，所以不影响切割路径与开孔数。
+- `enclosure.cellRefs(flat, enc, cells)` 把每颗电芯的 `t × w` 投到底板面板局部坐标（`u = X + W/2`，`v = Z + D/2`，与展开时 back 在 v=0 侧、left 在 u=0 侧一致），生成闭合矩形。
+- `derive()` 汇总所有可见包的电芯（含 `pack.origin` 偏移、按 `rot` 交换 t/w）后写入 `flat.refs`，所以阶梯仓/多包布局的参考线也是对的。
+- DXF 侧新增 `REF` 图层（颜色 8 灰、线宽 9、线型 `DASHED`），并在 `LTYPE` 表里定义 `DASHED`（`73=2`、`40=15`、`49=8/-7`）。图面文字补一句「REF=电芯参考线（不切割）」。
+- 2D 预览同样画灰虚线（`setLineDash([5,4])`），屏幕与图纸完全一致。
+- 曾试过在 front/back 面板再画一条「电芯顶面高度线」，但箱体宽高比大（968×232）时这条线会贴着折弯线，视觉上与折弯线混在一起，删掉只留底板轮廓。
+
+---
+
+## 20. v0.7 G3：保护板在 3D 里自由拖、吸附最近仓壁
+
+视频里保护板（BMS）是拖到箱子某个面上自动贴住的，我们之前只能在下拉里指定贴面。v0.7 补成「真拖」。
+
+### 20.1 数据语义：uv = 面内偏移（mm）
+
+`Pack.bms{enabled, auto, size, thickness, panel, uv}`，其中 `uv: [number, number]` 是**板中心在该贴面内相对包中心的偏移（毫米）**，按贴面解释：
+
+| 贴面 | uv[0] 轴 | uv[1] 轴 |
+| --- | --- | --- |
+| front / back | X | Y |
+| left / right | Z | Y |
+| top / bottom | X | Z |
+
+`auto=true` 时由 `derive()` 按「离哪个仓壁最近」自动选面、`uv` 归零；一旦手拖，置 `auto=false` 并写回实拖到的 `panel` 与 `uv`。这样「自动」与「手动」是同一个字段的两种状态，不需要两套逻辑。
+
+### 20.2 交互：屏幕空间抓手柄 + 射线定面 + 最近壁吸附
+
+电芯把保护板完全包住时，直接射线打板体在很多视角下打不到，只靠 raycast 会「点不动」。所以：
+
+1. **外挂手柄**：每个启用的保护板在板面上缘外侧生成一个浅青小方块（`bmsHandles` 组，尺寸 `max(16, min(sw,sh)*0.16)`，`depthTest:false` + `renderOrder:953`），保证任何视角都看得见、抓得到。
+2. **拾取顺序**：`pickBms()` 先按**屏幕 18px 距离**判手柄（投影后算像素距离，不用精确 raycast），再退化成对板体的射线；调用点上它排在箱壁手柄之前（否则拖保护板会误改箱体尺寸——这个 bug 实测踩过）。
+3. **拖动**：onDown 按当前贴面建拖拽平面（top/bottom → 水平面；left/right → 法向朝相机的竖直面；front/back → 法向 ±Z 平面），onMove 用 `hit + origin` 还原成仓坐标，**算到六个壁面的距离取最近的一个**，把落点 clamp 在壁面范围内后换算成 uv，同时底部提示「保护板 → 左壁（偏移 …）」、浮动标注显示壁名。
+4. **提交**：onUp 一次 `commit`，标签「拖动保护板」，一次拖动 = 一条撤销。
+
+### 20.3 可发现性：描边 + 手柄
+
+保护板默认 12mm 厚、夹在电芯外缘十几毫米的缝里，深色材质在深色场景基本看不见。除了外挂手柄，还给板体加了一层 `EdgesGeometry(geo, 25)` 的浅青描边（透明 0.9、`renderOrder 6`），半遮挡状态也能看出「这儿有块板」。
+
+### 20.4 实测
+
+默认 12 颗、内腔 340×232×580（左右壁距 170 < 前后 290，自动贴左右壁）。抓青色手柄往左下拖，落点报「保护板 → 左壁」，提交后 `localStorage` 里 `bms = {panel:'left', auto:false, uv:[117.1, 38.5]}`，撤销一步可回退。
+
+---
+
+## 21. v0.7 L6：预设分组 + 勾选 + 批量
+
+### 21.1 两种粒度
+
+`Preset{id, name, group?, savedAt, scope:'pack'|'project', pack?, packs?, enclosure}`：
+
+- `scope='pack'`：只存当前包 + 箱体（原来的行为）；
+- `scope='project'`：存 `doc.packs` 全部包 + 箱体，多包/阶梯仓可以整套复用。
+
+`loadPresets()` 给没有 `scope` 的旧数据补成 `'pack'`，老预设继续可用。
+
+### 21.2 分组与批量
+
+面板里预设按 `group` 归类（空分组归「未分组」并排最后），每行带勾选框，顶部有「已选 N / 全选 / 批量应用 / 批量删除」。
+
+- **批量应用**：按选中顺序依次处理——整项目预设**覆盖**整个项目，单包预设**追加**为新包，最后一个成为当前包，整体一次 `commit`（一次撤销）。
+- **批量删除**：一次过滤 + 一次写盘。
+
+### 21.3 一个必修的坑：旧预设缺字段导致白屏
+
+早期预设里没有 `bms`/`cable`，直接 `clone` 回 doc 后渲染层读 `bms.panel` 抛异常 → React 整页白屏。修法是新增 `defaults.normalizePack(input, type)`：以 `createPack(type)` 为底，逐个子对象（`bms/cover.vent/cable/divider/epoxy/foam/route`）做深浅合并、补 `removedBars/manualEdges`、重发 `id`，`applyPreset`/`applyPresets` 与 `fromProject` 统一走它。测试补 1 条（42 passed）。
+
+---
+
+## 22. v0.7 A4：STEP 参考件的工业样例回归
+
+之前 STEP 通道（`occt-import-js` wasm）只用手搓的极简 STEP 试过，读不出实体（0 mesh），等于没验证。v0.7 补上了真正的回归。
+
+### 22.1 样例来源
+
+`occt-import-js` 包自带官方测试文件，正好覆盖了需要的几何复杂度：
+
+| 样例 | 说明 | 期望 |
+| --- | --- | --- |
+| `cube.stp` | 官方基础立方体 | 1 mesh / 12 三角面 / 300×300×300 |
+| `packforge-cube.step` | 本项目程序生成的标准 AP203 `MANIFOLD_SOLID_BREP`（6×ADVANCED_FACE + 12×EDGE_CURVE + CLOSED_SHELL + 产品结构） | 1 mesh / 12 三角面 / 300³ |
+| `rounded-cube.step` | 带圆角的立方（曲面细分） | 1 mesh / 84 三角面 / 10³ |
+| `cube-in.step` | 英寸单位 | 换算为 1000×1000×1000 mm |
+| `cube-m.step` | 米单位 | 换算为 1000×1000×1000 mm |
+
+### 22.2 验证方式
+
+`scripts/verify-step.cjs`（`npm run verify:step`）在 Node 里直接拉起 wasm 内核，逐份断言 `success === true`、`meshes > 0`、三角面数下限、包围盒尺寸（带容差）。实测 5 份全 PASS，说明：
+
+- 平面 + 圆角曲面都能细分成三角网格；
+- 内核会按 STEP 内的长度单位自动换算到 mm（这一点很重要——客户发来的模型常是英寸/米）；
+- 自造的 AP203 与官方文件的解析结果完全一致（同 12 面、同 24 顶点）。
+
+界面侧再确认一次：把 `public/samples/cube.stp` 通过「参考件」导入，视口里出现 300³ 半透明灰 ghost，顶栏显示文件名与尺寸。
+
+### 22.3 可复现的目录约定
+
+- `tests/steps/`：回归样例（5 份，含自造件），供脚本断言；
+- `public/samples/`：露出给用户的试用样例（`cube.stp`、`rounded-cube.step`），dev/build 都会带上，直接下载即可试导入。
+
+---
+
+## 23. v0.8 干涉诊断：从「一个数字」到「点一下就知道在哪」
+
+对齐清单已经满了，这一版开始抠体验。最扎眼的一条：校验区原来只报「N 处干涉」，用户完全不知道是哪两颗、差多少、往哪儿让。
+
+### 23.1 数据层：干涉要能定位到电芯
+
+`CollisionPair` 增加可选 `ids?: string[]`（参与高亮的电芯 id）。两类来源：
+
+- **电芯 ↔ 电芯**（含跨包）：`ids = [a 的 cellId, b 的 cellId]`；
+- **电芯 ↔ 箱壁**：原来是拿整包 `unionBBox` 跟六个面比一次，报「电芯包 ↔ 箱体右壁」。改成**逐包逐芯**判六面：每个面单独累计「越界的电芯 id 列表 + 最大越界量」，报「#4 ↔ 箱体右壁（3 颗）32.75mm」。
+  - 好处不只是能高亮：一个包越界而另一个包不越界时也能区分开，以前会被并集抹平。
+
+### 23.2 视口：红框高亮 + 镜头推过去
+
+- `showIssues(cellIds)`：在独立 `issueGroup` 里给每颗问题电芯画一个比本体大 2.5mm 的红框（`EdgesGeometry` + 半透明红块，`depthTest:false`、`renderOrder 940/941`），所以被箱壁或别的电芯挡住也看得见；传空数组即清除。
+- `focusCells(cellIds)`：按这几颗电芯的世界包围盒算中心和尺寸（下限 160mm 防止怼太近），复用 `fitOffset()` 把 `controls.target` 和相机一起推过去。
+- 点画布空白处会自动清高亮并取消选中（以前点空白只转相机，选中状态清不掉）。
+
+### 23.3 面板：可点条目 + 一键消除
+
+- 每条干涉变成按钮：左边「#1 ↔ 箱体左壁（3 颗）」，右边红字标毫米数，点一下 → 高亮 + 聚焦 + 选中；
+- **一键消除干涉**：取电芯对里的最大穿透量，给每个包 `gap += ceil(maxPenetration) + 0.5`（上限 30）后按原行列重排，再 `refit()` 把超出箱壁的部分自动扩箱，一次 `commit`（一次撤销），完事清空选中；如果扩完仍有残余（比如包与包之间叠着），提示「已调整，仍有 N 处干涉，建议手动挪包」。
+
+### 23.4 实测
+
+默认 12 颗（4×3，阵列 295 宽）把内宽从 340 改到 270：
+
+1. 校验区报「电芯包超出电池仓内腔 / 2 处干涉」，并列出「#1 ↔ 箱体左壁（3 颗）12.5mm」「#4 ↔ 箱体右壁（3 颗）12.5mm」；
+2. 点第一条 → 三颗电芯套上红框、镜头推近、底栏「已选 3」；
+3. 点「一键消除干涉」→ 提示「干涉已消除（间隙 / 箱体已自动调整）」，红框消失、干涉归零、内宽自动扩到能装下；
+4. 再点画布空白 → 高亮与选中一起清掉。
+
+单测补 1 条（43 passed）：内宽压到 200 时，六面里必出左右壁两条，且每条都带非空 `ids`、最大越界量 > 40mm。

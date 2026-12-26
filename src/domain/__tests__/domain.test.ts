@@ -1,0 +1,552 @@
+import { describe, expect, it } from 'vitest';
+import { activePack, createDoc, createPack, normalizePack, typeOf } from '../../doc/defaults';
+import { derive } from '../../doc/derive';
+import { buildArrayCells, orderCells, pitch, renumber, packBBox, unionBBox } from '../layout';
+import { effectiveCutouts, defaultPart } from '../parts';
+import { buildTopology, checkTopology } from '../routing';
+import { aggregateElec, computeElec } from '../electrical';
+import { bays, bendAllowance, cellRefs, fitCheck, unfold, unfoldParts } from '../enclosure';
+import { checkCollisions } from '../collision';
+import { buildBom } from '../bom';
+import { flatToDxf, flatsToDxf } from '../../io/dxf';
+import { fromProject, toProject } from '../../io/project';
+
+function first(doc: ReturnType<typeof createDoc>) {
+  const pack = activePack(doc);
+  const type = typeOf(doc, pack.typeId);
+  return { pack, type };
+}
+
+describe('编号与极性', () => {
+  it('4×3 网格按蛇形编号，1P 时逐颗翻转', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    renumber(pack, type);
+    expect(pack.cells.map((c) => c.no).sort((a, b) => a - b)).toEqual(
+      Array.from({ length: 12 }, (_, i) => i + 1),
+    );
+    const byNo = [...pack.cells].sort((a, b) => a.no - b.no);
+    expect(byNo[0]!.flipped).toBe(false);
+    expect(byNo[1]!.flipped).toBe(true);
+    expect(byNo[2]!.flipped).toBe(false);
+    const row2 = byNo.slice(4, 8);
+    expect(row2[0]!.pos[0]).toBeGreaterThan(row2[3]!.pos[0]);
+  });
+
+  it('2P 时每两颗才翻转一次', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    pack.parallel = 2;
+    renumber(pack, type);
+    const byNo = [...pack.cells].sort((a, b) => a.no - b.no);
+    expect(byNo.slice(0, 4).map((c) => c.flipped)).toEqual([false, false, true, true]);
+  });
+
+  it('节距 = 厚度/宽度 + 间隙', () => {
+    const { type } = first(createDoc());
+    const p = pitch(type, 3);
+    expect(p.px).toBeCloseTo(type.t + 3);
+    expect(p.pz).toBeCloseTo(type.w + 3);
+  });
+});
+
+describe('串并联拓扑', () => {
+  it('12S1P：11 条串联、0 条并联，自检通过', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    const { edges } = buildTopology(pack, type);
+    expect(edges.filter((e) => e.kind === 'series')).toHaveLength(11);
+    expect(edges.filter((e) => e.kind === 'parallel')).toHaveLength(0);
+    const check = checkTopology(pack, type);
+    expect(check.problems).toEqual([]);
+    expect(check.ok).toBe(true);
+  });
+
+  it('2P 时组内并联片成对出现', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    pack.parallel = 2;
+    renumber(pack, type);
+    const { edges } = buildTopology(pack, type);
+    expect(edges.filter((e) => e.kind === 'parallel')).toHaveLength(12);
+    expect(checkTopology(pack, type).ok).toBe(true);
+  });
+
+  it('手动连线会进入拓扑且不重复', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    const a = pack.cells[0]!;
+    const b = pack.cells[pack.cells.length - 1]!;
+    pack.manualEdges.push({ id: 'm1', from: { cellId: a.id, pole: '+' }, to: { cellId: b.id, pole: '-' } });
+    const once = buildTopology(pack, type).edges.length;
+    pack.manualEdges.push({ id: 'm2', from: { cellId: a.id, pole: '+' }, to: { cellId: b.id, pole: '-' } });
+    expect(buildTopology(pack, type).edges.length).toBe(once);
+  });
+});
+
+describe('电气参数', () => {
+  it('12 颗 280Ah/3.2V 串联', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    const e = computeElec(pack, type);
+    expect(e.series).toBe(12);
+    expect(e.parallel).toBe(1);
+    expect(e.voltage).toBeCloseTo(38.4);
+    expect(e.capacityAh).toBeCloseTo(280);
+    expect(e.energyKwh).toBeCloseTo(10.75, 1);
+    expect(e.cellCount).toBe(12);
+  });
+
+  it('2P 时容量翻倍、串数减半', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    pack.parallel = 2;
+    const e = computeElec(pack, type);
+    expect(e.series).toBe(6);
+    expect(e.capacityAh).toBeCloseTo(560);
+    expect(e.voltage).toBeCloseTo(19.2);
+  });
+
+  it('多包汇总电芯数与能量相加', () => {
+    const doc = createDoc();
+    const e1 = computeElec(doc.packs[0]!, typeOf(doc, doc.packs[0]!.typeId));
+    const sum = aggregateElec([e1, e1]);
+    expect(sum.cellCount).toBe(24);
+    expect(sum.energyKwh).toBeCloseTo(e1.energyKwh * 2, 3);
+  });
+});
+
+describe('元器件联动开孔', () => {
+  it('勾了 cut 的元器件自动生成开孔，取消后消失', () => {
+    const doc = createDoc();
+    const enc = doc.enclosure;
+    const base = effectiveCutouts(enc).length;
+    enc.parts.push({ ...defaultPart('connector', 'p1'), panel: 'right', uv: [10, 10] });
+    expect(effectiveCutouts(enc)).toHaveLength(base + 1);
+    enc.parts[enc.parts.length - 1]!.cut = false;
+    expect(effectiveCutouts(enc)).toHaveLength(base);
+    const auto = effectiveCutouts({ ...enc, parts: [{ ...defaultPart('valve', 'p2'), cut: true }] });
+    expect(auto[auto.length - 1]!.kind).toBe('circle');
+  });
+
+  it('元器件开孔进入展开图孔列表', () => {
+    const doc = createDoc();
+    const enc = doc.enclosure;
+    enc.parts.push({ ...defaultPart('fuse', 'p9'), cut: true });
+    const flat = unfold(enc, effectiveCutouts(enc));
+    expect(flat.holes).toHaveLength(effectiveCutouts(enc).length);
+  });
+});
+
+describe('走线方向与编号锁定', () => {
+  it('列优先走向：编号沿 X 依次推进', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    pack.route = { start: 'back-left', axis: 'col' };
+    renumber(pack, type);
+    const byNo = [...pack.cells].sort((a, b) => a.no - b.no);
+    // 列优先：前 3 颗同 X、Z 递增
+    expect(byNo[0]!.pos[0]).toBeCloseTo(byNo[2]!.pos[0], 6);
+    expect(byNo[2]!.pos[2]).toBeGreaterThan(byNo[0]!.pos[2]);
+  });
+
+  it('锁定编号重排后保留，自动号跳过', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    const target = [...pack.cells].sort((a, b) => a.pos[0] - b.pos[0])[0]!;
+    target.no = 99;
+    target.lockNo = true;
+    renumber(pack, type);
+    expect(target.no).toBe(99);
+    const others = pack.cells.filter((c) => c.id !== target.id).map((c) => c.no).sort((a, b) => a - b);
+    expect(others[0]).toBe(1);
+    expect(new Set(others).size).toBe(others.length);
+    expect(orderCells(pack, type)).toHaveLength(pack.cells.length);
+  });
+});
+
+describe('展开图', () => {
+  it('十字展开外框 = 2H+W × 2H+2D，开孔数一致（无补偿时）', () => {
+    const doc = createDoc();
+    const enc = { ...doc.enclosure, bend: { r: 0, k: 0 } };
+    const flat = unfold(enc, enc.cutouts);
+    expect(flat.bbox.w).toBe(enc.w + enc.h * 2);
+    expect(flat.bbox.h).toBe(enc.d * 2 + enc.h * 2);
+    expect(flat.panels).toHaveLength(6);
+    expect(flat.bends).toHaveLength(5);
+    expect(flat.holes).toHaveLength(enc.cutouts.length);
+  });
+
+  it('折弯补偿：每道折弯多出 (π/2)(r+K·t)，宽 +2A、高 +3A', () => {
+    const doc = createDoc();
+    const enc = doc.enclosure;
+    const A = bendAllowance(enc);
+    expect(A).toBeGreaterThan(0);
+    const flat = unfold(enc, enc.cutouts);
+    expect(flat.bbox.w).toBeCloseTo(enc.w + enc.h * 2 + 2 * A, 6);
+    expect(flat.bbox.h).toBeCloseTo(enc.d * 2 + enc.h * 2 + 3 * A, 6);
+    // 底板与后板不再相邻，中间空出补偿带
+    const back = flat.panels.find((p) => p.key === 'back')!;
+    const bottom = flat.panels.find((p) => p.key === 'bottom')!;
+    expect(bottom.y - (back.y + back.h)).toBeCloseTo(A, 6);
+  });
+
+  it('圆形开孔按 48 段离散', () => {
+    const doc = createDoc();
+    const one = doc.enclosure.cutouts.filter((c) => c.kind === 'circle');
+    const flat = unfold(doc.enclosure, one);
+    expect(flat.holes[0]).toHaveLength(48);
+  });
+});
+
+describe('DXF 输出', () => {
+  it('R12 头部 + POLYLINE/VERTEX/SEQEND + 四个图层', () => {
+    const doc = createDoc();
+    const flat = unfold(doc.enclosure, doc.enclosure.cutouts);
+    const dxf = flatToDxf(flat, 'TEST');
+    expect(dxf).toContain('AC1009');
+    expect(dxf).toContain('$INSUNITS');
+    expect(dxf).toContain('POLYLINE');
+    expect(dxf).toContain('VERTEX');
+    expect(dxf).toContain('SEQEND');
+    for (const layer of ['OUTLINE', 'CUT', 'BEND', 'ANNOTATION']) expect(dxf).toContain(layer);
+    expect(dxf.trim().endsWith('EOF')).toBe(true);
+  });
+});
+
+describe('干涉与容纳', () => {
+  it('同一位置放两颗电芯会被判定为干涉', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    const c0 = pack.cells[0]!;
+    pack.cells.push({ ...c0, id: 'dup' });
+    const hits = checkCollisions([{ pack, type }], doc.enclosure);
+    expect(hits.some((h) => h.aId.includes('dup') || h.bId.includes('dup'))).toBe(true);
+  });
+
+  it('默认 4×3 布局无干涉', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    expect(checkCollisions([{ pack, type }], doc.enclosure)).toEqual([]);
+  });
+
+  it('电芯超过仓高时容纳检查报超限', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    const okFlat = fitCheck(doc.enclosure, [{ pack, type }]);
+    expect(okFlat.ok).toBe(true);
+    doc.enclosure.h = 50;
+    const bad = fitCheck(doc.enclosure, [{ pack, type }]);
+    expect(bad.ok).toBe(false);
+    expect(bad.overflow.top).toBeGreaterThan(0);
+  });
+
+  it('多包并集包围盒包含两个包', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    const b1 = packBBox(pack, type);
+    const shifted = { ...pack, origin: [0, 400, 0] as [number, number, number] };
+    const b2 = packBBox(shifted, type);
+    const u = unionBBox([{ pack, type }, { pack: shifted, type }]);
+    expect(u.max[1]).toBeGreaterThan(b2.max[1] - 0.01);
+    expect(u.min[1]).toBeLessThanOrEqual(b1.min[1] + 0.01);
+  });
+});
+
+describe('BOM 与工程存取', () => {
+  it('BOM 含电芯/铜排/箱体三类', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    const elec = computeElec(pack, type);
+    const rows = buildBom({
+      packs: [{ pack, type, elec, bars: [] }],
+      enc: doc.enclosure,
+      elec,
+      cutouts: doc.enclosure.cutouts,
+    });
+    expect(rows.length).toBeGreaterThan(2);
+    expect(rows.some((r) => r.item.includes('电芯'))).toBe(true);
+  });
+
+  it('v2 工程可往返序列化', () => {
+    const doc = createDoc();
+    const text = toProject(doc);
+    const back = fromProject(text);
+    expect(back.version).toBe(2);
+    expect(back.packs).toHaveLength(doc.packs.length);
+    expect(back.packs[0]!.cells).toHaveLength(doc.packs[0]!.cells.length);
+  });
+});
+
+describe('上盖板与层间隔板', () => {
+  it('上盖开孔随 vent 开关进 BOM 备注；隔板按包数计数', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    pack.cover.enabled = true;
+    const e1 = computeElec(pack, type);
+    const bom1 = buildBom({
+      packs: [{ pack, type, elec: e1, bars: [] }],
+      enc: doc.enclosure,
+      elec: e1,
+      cutouts: [],
+    });
+    expect(bom1.some((r) => r.item === '上盖板' && (r.note ?? '').includes('泄压阀'))).toBe(true);
+    pack.cover.vent.enabled = false;
+    const bom2 = buildBom({
+      packs: [{ pack, type, elec: e1, bars: [] }],
+      enc: doc.enclosure,
+      elec: e1,
+      cutouts: [],
+    });
+    expect(bom2.find((r) => r.item === '上盖板')?.note).toBe('整板');
+    expect(bom2.some((r) => r.item === '层间隔板')).toBe(true);
+  });
+
+  it('上层包存在时下层包被标记 stacked', () => {
+    const doc = createDoc();
+    const base = doc.packs[0]!;
+    const type = typeOf(doc, base.typeId);
+    const up = createPack(type, { name: '上层', cols: 2, rows: 2 });
+    up.origin = [0, 232 + 6, 0];
+    doc.packs.push(up);
+    const der = derive(doc);
+    const low = der.packs.find((p) => p.pack.id === base.id)!;
+    const high = der.packs.find((p) => p.pack.id === up.id)!;
+    expect(low.stacked).toBe(true);
+    expect(high.stacked).toBe(false);
+  });
+});
+
+describe('L / T 型异形仓', () => {
+  it('L 型贴角：主箱 + 扩展仓两块矩形拼接', () => {
+    const doc = createDoc();
+    doc.enclosure.w = 400;
+    doc.enclosure.d = 600;
+    doc.enclosure.ext = { enabled: true, side: 'pz', w: 140, d: 200, align: 'corner' };
+    const bs = bays(doc.enclosure);
+    expect(bs.ext).not.toBeNull();
+    expect(bs.ext!.x1).toBeCloseTo(200, 5);
+    expect(bs.ext!.x0).toBeCloseTo(60, 5);
+    expect(bs.ext!.z0).toBeCloseTo(300, 5);
+    expect(bs.ext!.z1).toBeCloseTo(500, 5);
+    expect(bs.extCenter![0]).toBeCloseTo(130, 5);
+  });
+
+  it('T 型居中：扩展仓沿边居中', () => {
+    const doc = createDoc();
+    doc.enclosure.w = 400;
+    doc.enclosure.ext = { enabled: true, side: 'pz', w: 120, d: 200, align: 'center' };
+    const bs = bays(doc.enclosure);
+    expect(bs.ext!.x0).toBeCloseTo(-60, 5);
+    expect(bs.ext!.x1).toBeCloseTo(60, 5);
+  });
+
+  it('扩展仓里的包能过关，既不在主箱也不在扩展仓时报干涉', () => {
+    const doc = createDoc();
+    doc.enclosure.w = 400;
+    doc.enclosure.d = 600;
+    doc.enclosure.h = 260;
+    doc.enclosure.ext = { enabled: true, side: 'pz', w: 160, d: 260, align: 'center' };
+    const pack = doc.packs[0]!;
+    const type = typeOf(doc, pack.typeId);
+    pack.cells = [{ id: 'c1', no: 1, pos: [0, 0, 0], flipped: false, rot: 0 }];
+    pack.origin = [0, 0, 400];
+    const fit = fitCheck(doc.enclosure, [{ pack, type }]);
+    expect(fit.ok).toBe(true);
+    pack.origin = [0, 0, 380]; // 落在 L 形缺角上
+    const bad = fitCheck(doc.enclosure, [{ pack, type }]);
+    expect(bad.ok).toBe(false);
+  });
+
+  it('展开出两份：主箱 + 扩展仓，主箱带拼焊备注', () => {
+    const doc = createDoc();
+    doc.enclosure.ext = { enabled: true, side: 'pz', w: 120, d: 180, align: 'corner' };
+    const parts = unfoldParts(doc.enclosure, []);
+    expect(parts).toHaveLength(2);
+    expect(parts[0]!.title).toBe('主箱');
+    expect(parts[1]!.title).toBe('扩展仓');
+    expect((parts[0]!.notes ?? []).join('')).toContain('拼焊');
+    expect(parts[1]!.bends).toHaveLength(3);
+  });
+
+  it('DXF 并排导出两件', () => {
+    const doc = createDoc();
+    doc.enclosure.ext = { enabled: true, side: 'pz', w: 120, d: 180, align: 'center' };
+    const text = flatsToDxf(unfoldParts(doc.enclosure, []), 'T');
+    expect(text).toContain('扩展仓');
+    expect(text.split('POLYLINE').length).toBeGreaterThan(3);
+  });
+});
+
+describe('内部线缆', () => {
+  it('开 BMS 后按总正/总负生成两条线缆并进 BOM', () => {
+    const doc = createDoc();
+    const base = doc.packs[0]!;
+    base.bms.enabled = true;
+    base.cable = { enabled: true, d: 25 };
+    const der = derive(doc);
+    const pd = der.packs.find((p) => p.pack.id === base.id)!;
+    expect(pd.cables).toHaveLength(2);
+    expect(pd.cables.map((c) => c.plus).sort()).toEqual([false, true]);
+    expect(pd.cables.every((c) => c.length > 0)).toBe(true);
+    expect(der.bom.some((r) => r.item === '保护板线缆')).toBe(true);
+  });
+
+  it('关掉线缆开关就不生成', () => {
+    const doc = createDoc();
+    const base = doc.packs[0]!;
+    base.bms.enabled = true;
+    base.cable = { enabled: false, d: 25 };
+    const der = derive(doc);
+    const pd = der.packs.find((p) => p.pack.id === base.id)!;
+    expect(pd.cables).toHaveLength(0);
+  });
+});
+
+describe('极柱同侧与总正总负落点', () => {
+  it('极柱同侧后所有电芯 flipped 一致', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    pack.parallel = 2;
+    pack.poleSame = true;
+    renumber(pack, type);
+    expect(pack.cells.every((c) => c.flipped === false)).toBe(true);
+    pack.poleSame = false;
+    renumber(pack, type);
+    expect(pack.cells.some((c) => c.flipped)).toBe(true);
+  });
+
+  it('总正/总负可指定到任意编号电芯', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    pack.lead = { plusNo: 3, minusNo: 8 };
+    const der = derive(doc);
+    const pd = der.packs.find((p) => p.pack.id === pack.id)!;
+    const plus = pd.bars.find((b) => b.kind === 'leadPlus');
+    const minus = pd.bars.find((b) => b.kind === 'leadMinus');
+    expect(plus).toBeTruthy();
+    expect(minus).toBeTruthy();
+    const c3 = pd.pack.cells.find((c) => c.no === 3)!;
+    const c8 = pd.pack.cells.find((c) => c.no === 8)!;
+    const plusEnd = plus!.pts[0]!;
+    expect(Math.abs(plusEnd[2] - c3.pos[2])).toBeLessThan(type.w / 2 + 1);
+    expect(Math.abs(minus!.pts[0]![2] - c8.pos[2])).toBeLessThan(type.w / 2 + 1);
+  });
+});
+
+describe('五向阵列复制', () => {
+  it('正/负方向各自从对应边界生长，步距=节距', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    const { px } = pitch(type, pack.gap);
+    const maxX = Math.max(...pack.cells.map((c) => c.pos[0]));
+    const minX = Math.min(...pack.cells.map((c) => c.pos[0]));
+    const back = buildArrayCells(pack, type, 0, 2, -1);
+    expect(back.length).toBeGreaterThan(0);
+    expect(Math.max(...back.map((c) => c.pos[0]))).toBeCloseTo(minX - px, 3);
+    expect(Math.min(...back.map((c) => c.pos[0]))).toBeCloseTo(minX - 2 * px, 3);
+    const fwd = buildArrayCells(pack, type, 0, 1, 1);
+    expect(Math.min(...fwd.map((c) => c.pos[0]))).toBeCloseTo(maxX + px, 3);
+  });
+
+  it('负向 Z 与正向 Z 对称，层数记为整包', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    const { pz } = pitch(type, pack.gap);
+    const minZ = Math.min(...pack.cells.map((c) => c.pos[2]));
+    const bz = buildArrayCells(pack, type, 2, 1, -1);
+    expect(Math.max(...bz.map((c) => c.pos[2]))).toBeCloseTo(minZ - pz, 3);
+  });
+
+  it('Y 向阵列整包复制一层，高度=电芯高+间隙', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    const n0 = pack.cells.length;
+    const up = buildArrayCells(pack, type, 1, 2, 1);
+    expect(up.length).toBe(n0 * 2);
+    expect(Math.max(...up.map((c) => c.pos[1]))).toBeCloseTo((type.h + pack.gap) * 2, 3);
+  });
+
+  it('n<=0 返回空、不报错', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    expect(buildArrayCells(pack, type, 0, 0, 1)).toHaveLength(0);
+  });
+});
+
+describe('展开图电芯参考线', () => {
+  it('底板上每颗电芯一条闭合轮廓', () => {
+    const doc = createDoc();
+    const { pack, type } = first(doc);
+    const flat = unfold(doc.enclosure, doc.enclosure.cutouts);
+    const cells = pack.cells.map((c) => ({ x: c.pos[0], z: c.pos[2], t: type.t, w: type.w, h: type.h, rot: c.rot }));
+    const refs = cellRefs(flat, doc.enclosure, cells);
+    expect(refs.length).toBe(pack.cells.length);
+    // 轮廓都在底板范围内
+    const bot = flat.panels.find((p) => p.key === 'bottom')!;
+    for (const loop of refs.slice(0, pack.cells.length)) {
+      for (const [x, y] of loop) {
+        expect(x).toBeGreaterThanOrEqual(bot.x - 0.5);
+        expect(x).toBeLessThanOrEqual(bot.x + bot.w + 0.5);
+        expect(y).toBeGreaterThanOrEqual(bot.y - 0.5);
+        expect(y).toBeLessThanOrEqual(bot.y + bot.h + 0.5);
+      }
+    }
+  });
+
+  it('参考线不进 outline / holes，DXF 走 REF 图层', () => {
+    const doc = createDoc();
+    const d = derive(doc);
+    const flat = d.flat;
+    expect(flat.refs && flat.refs.length).toBeGreaterThan(0);
+    const dxf = flatToDxf(flat, 'T');
+    expect(dxf).toContain('REF');
+    expect(dxf).toContain('DASHED');
+    // 外形/开孔数量不受参考线影响
+    const count = (tag: string) => dxf.split('\r\n').join('\n').split(`\n${tag}\n`).length - 1;
+    expect(count('OUTLINE')).toBeGreaterThan(0);
+  });
+
+  it('多件展开并排时仍能输出', () => {
+    const doc = createDoc();
+    const d = derive(doc);
+    const dxf = flatsToDxf(d.flats, 'T');
+    expect(dxf.includes('EOF')).toBe(true);
+  });
+
+  it('normalizePack 补齐旧包缺失字段并换新 id', () => {
+    const doc = createDoc();
+    const type = typeOf(doc, activePack(doc).typeId);
+    const oldPack = {
+      id: 'pk_old',
+      name: '旧包',
+      typeId: type.id,
+      gap: 3,
+      parallel: 1,
+      cells: [],
+      origin: [0, 0, 0],
+      visible: true,
+    } as never;
+    const p = normalizePack(oldPack, type);
+    expect(p.id).not.toBe('pk_old');
+    expect(p.bms.panel).toBe('right');
+    expect(p.cable.enabled).toBe(true);
+    expect(p.route.start).toBe('back-left');
+    expect(p.cells.length).toBe(12);
+    expect(Array.isArray(p.removedBars)).toBe(true);
+  });
+
+  it('箱壁干涉逐芯定位，并给出参与高亮的电芯 ids', () => {
+    const doc = createDoc();
+    doc.enclosure.w = 200;
+    const der = derive(doc);
+    const walls = der.collisions.filter((c) => c.bId === 'enclosure');
+    expect(walls.length).toBeGreaterThan(0);
+    expect(walls.some((c) => c.bLabel === '箱体左壁')).toBe(true);
+    expect(walls.some((c) => c.bLabel === '箱体右壁')).toBe(true);
+    expect(walls.every((c) => (c.ids?.length ?? 0) > 0)).toBe(true);
+    // 越界量按最严重的那颗算（200 宽 vs 295 阵列 → 每侧 47.5）
+    const maxOver = Math.max(...walls.map((c) => c.overlap));
+    expect(maxOver).toBeGreaterThan(40);
+  });
+});

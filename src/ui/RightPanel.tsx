@@ -1,0 +1,612 @@
+import React from 'react';
+import type { Derived } from '../doc/derive';
+import type { Cutout, PanelKey, Part, PartKind, RouteCorner } from '../doc/types';
+import { useStore } from '../doc/store';
+import { activePack } from '../doc/defaults';
+import { bendAllowance, EXT_SIDE_LABEL, PANEL_LABEL } from '../domain/enclosure';
+import { PART_KINDS, PART_SPECS } from '../domain/parts';
+import { bomToCsv } from '../domain/bom';
+import { pitch } from '../domain/layout';
+import { download } from '../io/project';
+import { Button, Num, Row, Section, Sel, Slide, Toggle } from './fields';
+
+const PANELS: PanelKey[] = ['top', 'bottom', 'left', 'right', 'front', 'back'];
+
+function gridCount(der: Derived): { cols: number; rows: number } {
+  const pd = der.active;
+  const { px, pz } = pitch(pd.type, pd.pack.gap);
+  const xs = new Set<number>();
+  const zs = new Set<number>();
+  for (const c of pd.pack.cells) {
+    xs.add(Math.round(c.pos[0] / Math.max(1, px)));
+    zs.add(Math.round(c.pos[2] / Math.max(1, pz)));
+  }
+  return { cols: Math.max(1, xs.size), rows: Math.max(1, zs.size) };
+}
+
+export function RightPanel(props: {
+  der: Derived;
+  onPreview: () => void;
+  onExportDxf: () => void;
+  onToast: (s: string) => void;
+  onExplode: (v: number) => void;
+  onPlay: () => void;
+  onRecord: () => void;
+  onGif: () => void;
+  /** 点某条干涉 → 视口高亮 + 相机跳过去 */
+  onIssue: (cellIds: string[]) => void;
+}): React.ReactElement {
+  const { der } = props;
+  const doc = useStore((s) => s.doc);
+  const selected = useStore((s) => s.selected);
+  const presets = useStore((s) => s.presets);
+  const mode = useStore((s) => s.mode);
+  const st = useStore.getState();
+  const pack = activePack(doc);
+  const pd = der.active;
+  const type = pd.type;
+  const { cols, rows } = gridCount(der);
+  const [presetName, setPresetName] = React.useState('');
+  const [presetGroup, setPresetGroup] = React.useState('');
+  const [checked, setChecked] = React.useState<string[]>([]);
+  const grouped = React.useMemo(() => {
+    const m = new Map<string, typeof presets>();
+    for (const p of presets) {
+      const g = p.group?.trim() || '未分组';
+      const arr = m.get(g);
+      if (arr) arr.push(p);
+      else m.set(g, [p]);
+    }
+    return [...m.entries()].sort((a, b) => (a[0] === '未分组' ? 1 : b[0] === '未分组' ? -1 : a[0].localeCompare(b[0])));
+  }, [presets]);
+
+  const cutPanel = (panel: PanelKey): Cutout[] => doc.enclosure.cutouts.filter((c) => c.panel === panel);
+
+  return (
+    <aside className="panel right scroll">
+      <div className="ov">
+        <div className="ov-title">
+          {der.elec.series}S{der.elec.parallel}P
+          <em>{der.elec.cellCount} 颗</em>
+        </div>
+        <div className="ov-grid">
+          <span>电压</span><b>{der.elec.voltage} V</b>
+          <span>容量</span><b>{der.elec.capacityAh} Ah</b>
+          <span>能量</span><b>{der.elec.energyKwh} kWh</b>
+          <span>电芯重</span><b>{der.elec.weightKg} kg</b>
+          <span>外廓</span><b>{der.size.x.toFixed(0)}×{der.size.y.toFixed(0)}×{der.size.z.toFixed(0)}</b>
+          <span>干涉</span><b className={der.collisions.length ? 'bad' : 'ok'}>{der.collisions.length ? `${der.collisions.length} 处` : '无'}</b>
+        </div>
+      </div>
+
+      <Section title="电池包" hint={`${doc.packs.length} 个${doc.packs.length > 1 ? '（可分层）' : ''}`}>
+        <div className="pack-list">
+          {doc.packs.map((p) => (
+            <div key={p.id} className={`pack-row${p.id === doc.activeId ? ' on' : ''}`}>
+              <button
+                type="button"
+                className={`eye${p.visible ? ' on' : ''}`}
+                title={p.visible ? '隐藏' : '显示'}
+                onClick={() => st.setPackVisible(p.id, !p.visible)}
+              >
+                {p.visible ? '◉' : '○'}
+              </button>
+              <input
+                className="pack-name"
+                value={p.name}
+                onChange={(e) => st.renamePack(p.id, e.target.value)}
+                onFocus={() => st.setActive(p.id)}
+              />
+              <span className="pack-n">{p.cells.length}</span>
+              <button type="button" className="mini" onClick={() => st.moveLayer(p.id, 1)} title="上移一层">↑</button>
+              <button type="button" className="mini" onClick={() => st.moveLayer(p.id, -1)} title="下移一层">↓</button>
+              <button type="button" className="mini del" onClick={() => st.removePack(p.id)} title="删除该包">×</button>
+            </div>
+          ))}
+        </div>
+        <div className="btn-row">
+          <Button onClick={() => st.addPack()}>并排新增包</Button>
+          <Button onClick={() => st.addPackLayer()}>向上叠一层</Button>
+          <Button onClick={() => st.duplicatePack(pack.id)}>复制当前包</Button>
+        </div>
+        <p className="tip">一个电池仓可放多个包：新增会并排到右侧（阶梯仓），↑↓ 调层高，超过仓高自动扩箱。</p>
+      </Section>
+
+      <Section title="电池组" hint={`${pd.pack.cells.length} 颗`}>
+        <Sel
+          label="电芯型号"
+          value={pack.typeId}
+          options={doc.library.map((c) => ({ value: c.id, label: `${c.brand} ${c.model} · ${c.capAh}Ah` }))}
+          onChange={(v) => st.setTypeId(v)}
+        />
+        <div className="kv">
+          <span>尺寸 宽×长×高</span>
+          <b>{type.t}×{type.w}×{type.h} mm</b>
+          <span>极柱</span>
+          <b>{type.termShape === 'square' ? '方形' : '圆形'} / 间距 {type.termGap}</b>
+        </div>
+        <Num label="电芯间隙" value={pack.gap} min={0} max={40} unit="mm" onChange={(v) => st.setGap(v)} />
+        <Num label="并数 P" value={pack.parallel} min={1} max={8} unit="P" onChange={(v) => st.setParallel(v)} />
+        <p className="tip">极性按 P 自动翻转：1P 一颗一翻，2P 两颗一翻（双并后串）。</p>
+        <Toggle
+          label="极柱同侧"
+          checked={!!pack.poleSame}
+          onChange={(v) => st.setPoleSame(v)}
+        />
+        <div className="grid2">
+          <Num label="总正落点 #" value={pack.lead?.plusNo ?? 0} min={0} max={pack.cells.length} onChange={(v) => st.setLead({ plusNo: v > 0 ? v : null })} />
+          <Num label="总负落点 #" value={pack.lead?.minusNo ?? 0} min={0} max={pack.cells.length} onChange={(v) => st.setLead({ minusNo: v > 0 ? v : null })} />
+        </div>
+        <p className="tip">落点填 0 = 自动取首/末编号电芯。</p>
+        <div className="grid2">
+          <Num label="列数 X" value={cols} min={1} max={60} unit="列" onChange={(v) => st.resizeGrid(v, rows)} />
+          <Num label="行数 Z" value={rows} min={1} max={40} unit="行" onChange={(v) => st.resizeGrid(cols, v)} />
+        </div>
+        <div className="btn-row">
+          <Button kind="primary" onClick={() => st.duplicateAlong('x', cols)}>沿 X 复制 {cols} 列</Button>
+          <Button onClick={() => st.duplicateAlong('z', 1)}>沿 Z 复制 1 行</Button>
+        </div>
+        {selected.length === 1 ? (
+          <Num
+            label="选中编号"
+            value={(pd.pack.cells.find((c) => c.id === selected[0])?.no ?? 1)}
+            min={1}
+            max={Math.max(1, pd.pack.cells.length)}
+            onChange={(v) => st.setCellNo(selected[0]!, v)}
+          />
+        ) : null}
+        <div className="grid2">
+          <Sel
+            label="起始角"
+            value={pack.route.start}
+            options={[
+              { value: 'back-left' as RouteCorner, label: '后左' },
+              { value: 'back-right' as RouteCorner, label: '后右' },
+              { value: 'front-left' as RouteCorner, label: '前左' },
+              { value: 'front-right' as RouteCorner, label: '前右' },
+            ]}
+            onChange={(v) => st.setRoute({ start: v })}
+          />
+          <Sel
+            label="走向"
+            value={pack.route.axis}
+            options={[
+              { value: 'row' as const, label: '行优先' },
+              { value: 'col' as const, label: '列优先' },
+            ]}
+            onChange={(v) => st.setRoute({ axis: v })}
+          />
+        </div>
+        <p className="tip">编号按「起始角 + 走向」蛇形生成，改编号即锁定；走线跟编号走。</p>
+        <div className="btn-row">
+          <Button kind="ghost" onClick={() => st.renumberPack()}>按走向重排编号</Button>
+          <Button kind="ghost" onClick={() => st.flipSelected()} title="Shift 多选后翻转">翻转选中</Button>
+        </div>
+        <div className="btn-row">
+          <Button kind="ghost" onClick={() => st.rotateSelected()}>旋转 90°</Button>
+          <Button kind="ghost" onClick={() => st.deleteSelected()}>删除选中{selected.length ? `（${selected.length}）` : ''}</Button>
+        </div>
+        <Toggle label="显示编号" checked={doc.view.showNumbers} onChange={(v) => st.setView({ showNumbers: v })} />
+      </Section>
+
+      <Section title="箱体 / 电池仓" hint={`${doc.enclosure.w}×${doc.enclosure.h}×${doc.enclosure.d}`}>
+        <Num label="内宽 W(X)" value={doc.enclosure.w} min={40} unit="mm" onChange={(v) => st.setEnc({ w: v })} />
+        <Num label="内高 H(Y)" value={doc.enclosure.h} min={40} unit="mm" onChange={(v) => st.setEnc({ h: v })} />
+        <Num label="内深 D(Z)" value={doc.enclosure.d} min={40} unit="mm" onChange={(v) => st.setEnc({ d: v })} />
+        <Num label="板厚" value={doc.enclosure.wall} min={0.5} max={10} step={0.5} unit="mm" onChange={(v) => st.setEnc({ wall: v })} />
+        <div className="kv-title">六向余量（自动收紧用）</div>
+        <div className="grid2">
+          <Num label="左" value={doc.enclosure.clearance.left} min={0} unit="mm" onChange={(v) => st.setClearance({ left: v })} />
+          <Num label="右" value={doc.enclosure.clearance.right} min={0} unit="mm" onChange={(v) => st.setClearance({ right: v })} />
+          <Num label="前" value={doc.enclosure.clearance.front} min={0} unit="mm" onChange={(v) => st.setClearance({ front: v })} />
+          <Num label="后" value={doc.enclosure.clearance.back} min={0} unit="mm" onChange={(v) => st.setClearance({ back: v })} />
+          <Num label="上" value={doc.enclosure.clearance.top} min={0} unit="mm" onChange={(v) => st.setClearance({ top: v })} />
+          <Num label="下" value={doc.enclosure.clearance.bottom} min={0} unit="mm" onChange={(v) => st.setClearance({ bottom: v })} />
+        </div>
+        <div className="btn-row">
+          <Button kind="primary" onClick={() => st.autoFit()}>箱体贴合电芯包</Button>
+        </div>
+        <div className="kv-title">异形仓（主箱 + 扩展仓拼焊）</div>
+        <Sel
+          label="仓型"
+          value={doc.enclosure.ext.enabled ? doc.enclosure.ext.align : 'box'}
+          options={[
+            { value: 'box' as const, label: '矩形（单箱）' },
+            { value: 'corner' as const, label: 'L 型（贴角）' },
+            { value: 'center' as const, label: 'T 型（居中）' },
+          ]}
+          onChange={(v) =>
+            st.setExt(v === 'box' ? { enabled: false } : { enabled: true, align: v })
+          }
+        />
+        {doc.enclosure.ext.enabled ? (
+          <>
+            <Sel
+              label="扩展仓位置"
+              value={doc.enclosure.ext.side}
+              options={[
+                { value: 'pz' as const, label: EXT_SIDE_LABEL.pz },
+                { value: 'nz' as const, label: EXT_SIDE_LABEL.nz },
+                { value: 'px' as const, label: EXT_SIDE_LABEL.px },
+                { value: 'nx' as const, label: EXT_SIDE_LABEL.nx },
+              ]}
+              onChange={(v) => st.setExt({ side: v })}
+            />
+            <div className="grid2">
+              <Num label="扩展宽" value={doc.enclosure.ext.w} min={20} max={2000} unit="mm" onChange={(v) => st.setExt({ w: v })} />
+              <Num label="伸出深" value={doc.enclosure.ext.d} min={20} max={2000} unit="mm" onChange={(v) => st.setExt({ d: v })} />
+            </div>
+            <p className="tip">扩展仓与主箱拼焊：3D 里主箱对应面会自动开通过孔，展开图出「主箱 + 扩展仓」两份，DXF 并排导出。</p>
+          </>
+        ) : null}
+        <Toggle label="箱体外壳" checked={doc.enclosure.shell.enabled} onChange={(v) => st.setShell({ enabled: v })} />
+        <Num label="壳厚" value={doc.enclosure.shell.t} min={0.5} max={10} step={0.5} unit="mm" onChange={(v) => st.setShell({ t: v })} />
+        <Slide
+          label="壳体透明度"
+          value={doc.enclosure.shell.opacity}
+          min={0.03}
+          max={0.85}
+          fmt={(v) => `${Math.round(v * 100)}%`}
+          onChange={(v) => st.setShell({ opacity: v })}
+        />
+      </Section>
+
+      <Section title="走线 / 汇流排" hint={`${pd.bars.length} 条 · ${Math.round(pd.barLength)}mm`}>
+        <div className="kv">
+          <span>串联片</span><b>{pd.topology.edges.filter((e) => e.kind === 'series').length}</b>
+          <span>并联片</span><b>{pd.topology.edges.filter((e) => e.kind === 'parallel').length}</b>
+          <span>手动连线</span><b>{pack.manualEdges.length}</b>
+          <span>已删除</span><b>{pack.removedBars.length}</b>
+        </div>
+        <div className="grid2">
+          <Num label="铜排宽" value={pack.barW} min={6} max={60} unit="mm" onChange={(v) => st.setBar({ w: v })} />
+          <Num label="铜排厚" value={pack.barT} min={0.4} max={6} step={0.1} unit="mm" onChange={(v) => st.setBar({ t: v })} />
+        </div>
+        <Toggle
+          label="接线模式（点端子手连）"
+          checked={mode === 'wire'}
+          onChange={(v) => st.setMode(v ? 'wire' : 'select')}
+        />
+        <div className="btn-row">
+          <Button kind="ghost" onClick={() => st.restoreBars()}>恢复全部走线</Button>
+          <Button kind="ghost" onClick={() => st.setView({ showBars: !doc.view.showBars })}>
+            {doc.view.showBars ? '隐藏铜排' : '显示铜排'}
+          </Button>
+        </div>
+        <p className="tip">接线模式下：点第一颗的端子 → 点第二颗的端子即建成一条；点已有铜排则删除。Esc 退出。</p>
+      </Section>
+
+      <Section title="包覆 / 绝缘" hint={[pack.epoxy.enabled ? '环氧' : '', pack.foam.enabled ? '泡棉' : '', pack.bms.enabled ? 'BMS' : ''].filter(Boolean).join(' · ')}>
+        <Toggle label="环氧板（包底）" checked={pack.epoxy.enabled} onChange={(v) => st.commit((d) => { activePack(d).epoxy.enabled = v; })} />
+        <Num label="环氧厚" value={pack.epoxy.t} min={0.5} max={10} step={0.5} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).epoxy.t = v; })} />
+        <Toggle label="泡棉（四周）" checked={pack.foam.enabled} onChange={(v) => st.commit((d) => { activePack(d).foam.enabled = v; })} />
+        <Num label="泡棉厚" value={pack.foam.t} min={0.5} max={10} step={0.5} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).foam.t = v; })} />
+        <Toggle label="保护板 BMS" checked={pack.bms.enabled} onChange={(v) => st.commit((d) => { activePack(d).bms.enabled = v; })} />
+        <Toggle
+          label="自动贴最近仓壁"
+          checked={pack.bms.auto}
+          onChange={(v) => st.commit((d) => { activePack(d).bms.auto = v; })}
+        />
+        {pack.bms.auto ? null : (
+          <Sel
+            label="贴面"
+            value={pack.bms.panel}
+            options={PANELS.map((p) => ({ value: p, label: PANEL_LABEL[p] }))}
+            onChange={(v) => st.commit((d) => { activePack(d).bms.panel = v; })}
+          />
+        )}
+        <div className="grid2">
+          <Num label="BMS 宽" value={pack.bms.size[0]} min={20} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).bms.size[0] = v; })} />
+          <Num label="BMS 高" value={pack.bms.size[1]} min={20} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).bms.size[1] = v; })} />
+        </div>
+        <Num label="BMS 厚" value={pack.bms.thickness} min={2} max={60} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).bms.thickness = v; })} />
+        <div className="kv-title">内部线缆（总正/总负 → 保护板）</div>
+        <Toggle
+          label="BMS 线缆"
+          checked={pack.cable.enabled}
+          onChange={(v) => st.commit((d) => { activePack(d).cable.enabled = v; })}
+        />
+        {pack.cable.enabled ? (
+          <>
+            <Num label="线径" value={pack.cable.d} min={4} max={60} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).cable.d = v; })} />
+            <p className="tip">
+              {pd.cables.length > 0
+                ? `已生成 ${pd.cables.length} 条：合计 ${pd.cables.reduce((a, c) => a + c.length, 0)} mm`
+                : '需要先开保护板 BMS 与总正/总负引出'}
+            </p>
+          </>
+        ) : null}
+        <div className="kv-title">上盖板（可开泄压阀孔）</div>
+        <Toggle
+          label="上盖板"
+          checked={pack.cover.enabled}
+          onChange={(v) => st.commit((d) => { activePack(d).cover.enabled = v; })}
+        />
+        {pack.cover.enabled ? (
+          <>
+            <Num label="盖厚" value={pack.cover.t} min={0.5} max={10} step={0.5} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).cover.t = v; })} />
+            <Toggle
+              label="泄压阀开孔"
+              checked={pack.cover.vent.enabled}
+              onChange={(v) => st.commit((d) => { activePack(d).cover.vent.enabled = v; })}
+            />
+            {pack.cover.vent.enabled ? (
+              <>
+                <Sel
+                  label="孔形"
+                  value={pack.cover.vent.kind}
+                  options={[
+                    { value: 'circle' as const, label: '圆孔' },
+                    { value: 'rect' as const, label: '方孔' },
+                  ]}
+                  onChange={(v) => st.commit((d) => { activePack(d).cover.vent.kind = v; })}
+                />
+                {pack.cover.vent.kind === 'circle' ? (
+                  <Num label="孔径" value={pack.cover.vent.d} min={5} max={200} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).cover.vent.d = v; })} />
+                ) : (
+                  <div className="grid2">
+                    <Num label="孔宽" value={pack.cover.vent.w} min={5} max={400} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).cover.vent.w = v; })} />
+                    <Num label="孔高" value={pack.cover.vent.h} min={5} max={400} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).cover.vent.h = v; })} />
+                  </div>
+                )}
+              </>
+            ) : null}
+          </>
+        ) : null}
+        <div className="kv-title">层间隔板</div>
+        <Toggle
+          label="自动间隔板"
+          checked={pack.divider.enabled}
+          onChange={(v) => st.commit((d) => { activePack(d).divider.enabled = v; })}
+        />
+        <Num label="隔板厚" value={pack.divider.t} min={0.5} max={10} step={0.5} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).divider.t = v; })} />
+        <p className="tip">{pd.stacked ? '当前包上方有包 → 已生成隔板' : '该包上方还没有包，隔板暂不生成'}</p>
+      </Section>
+
+      <Section title="元器件" hint={`${doc.enclosure.parts.length} 件 · 联动开孔`}>
+        <div className="part-list">
+          {doc.enclosure.parts.map((p) => (
+            <div key={p.id} className="part-card">
+              <div className="part-head">
+                <i className="part-dot" style={{ background: PART_SPECS[p.kind].color }} />
+                <input className="cut-label" value={p.label} onChange={(e) => st.updatePart(p.id, { label: e.target.value })} />
+                <select
+                  className="mini-sel"
+                  value={p.panel}
+                  onChange={(e) => st.updatePart(p.id, { panel: e.target.value as Part['panel'] })}
+                >
+                  {PANELS.map((k) => (
+                    <option key={k} value={k}>{PANEL_LABEL[k]}</option>
+                  ))}
+                </select>
+                <button type="button" className="mini del" onClick={() => st.removePart(p.id)}>×</button>
+              </div>
+              <div className="part-nums">
+                <label>宽<input value={p.size[0]} onChange={(e) => st.updatePart(p.id, { size: [Number(e.target.value) || 1, p.size[1]] })} /></label>
+                <label>高<input value={p.size[1]} onChange={(e) => st.updatePart(p.id, { size: [p.size[0], Number(e.target.value) || 1] })} /></label>
+                <label>厚<input value={p.depth} onChange={(e) => st.updatePart(p.id, { depth: Number(e.target.value) || 1 })} /></label>
+                <label>u<input value={p.uv[0]} onChange={(e) => st.updatePart(p.id, { uv: [Number(e.target.value) || 0, p.uv[1]] })} /></label>
+                <label>v<input value={p.uv[1]} onChange={(e) => st.updatePart(p.id, { uv: [p.uv[0], Number(e.target.value) || 0] })} /></label>
+              </div>
+              <label className="part-cut">
+                <input type="checkbox" checked={p.cut} onChange={(e) => st.updatePart(p.id, { cut: e.target.checked })} />
+                联动开孔
+              </label>
+            </div>
+          ))}
+          {doc.enclosure.parts.length === 0 ? <div className="empty">还没有元器件</div> : null}
+        </div>
+        <div className="btn-row wrap">
+          {PART_KINDS.map((k) => (
+            <Button key={k} kind="ghost" onClick={() => st.addPart(k as PartKind)}>{PART_SPECS[k].label}+</Button>
+          ))}
+        </div>
+        <p className="tip">贴在选定面板上，勾了「联动开孔」就自动在钣金件上开洞，DXF / BOM 同步。</p>
+      </Section>
+
+      <Section title="组件开孔" hint={`${der.cutouts.length} 处（含联动 ${der.cutouts.length - doc.enclosure.cutouts.filter((c) => !c.partId).length}）`}>
+        <div className="cut-list">
+          {doc.enclosure.cutouts.filter((c) => !c.partId).map((c) => (
+            <div key={c.id} className="cut-row">
+              <span className="cut-panel">{PANEL_LABEL[c.panel]}</span>
+              <input
+                className="cut-label"
+                value={c.label}
+                onChange={(e) => st.updateCutout(c.id, { label: e.target.value })}
+              />
+              <select
+                className="mini-sel"
+                value={c.kind}
+                onChange={(e) => st.updateCutout(c.id, { kind: e.target.value as Cutout['kind'] })}
+              >
+                <option value="rect">矩形</option>
+                <option value="circle">圆孔</option>
+              </select>
+              {c.kind === 'rect' ? (
+                <>
+                  <input className="mini-inp" value={c.w} onChange={(e) => st.updateCutout(c.id, { w: Number(e.target.value) || 0 })} />
+                  <input className="mini-inp" value={c.h} onChange={(e) => st.updateCutout(c.id, { h: Number(e.target.value) || 0 })} />
+                </>
+              ) : (
+                <input className="mini-inp" value={c.r} onChange={(e) => st.updateCutout(c.id, { r: Number(e.target.value) || 0 })} />
+              )}
+              <button type="button" className="mini del" onClick={() => st.removeCutout(c.id)}>×</button>
+            </div>
+          ))}
+          {doc.enclosure.cutouts.filter((c) => !c.partId).length === 0 ? <div className="empty">还没有手绘开孔</div> : null}
+        </div>
+        <div className="btn-row wrap">
+          {PANELS.map((p) => (
+            <Button key={p} kind="ghost" onClick={() => st.addCutout(p)}>{PANEL_LABEL[p]}+</Button>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="校验" hint={der.problems.length ? `${der.problems.length} 项` : '通过'}>
+        {der.problems.length === 0 ? (
+          <div className="ok-line">✓ 干涉 / 容纳 / 拓扑自检均通过</div>
+        ) : (
+          <ul className="issues">
+            {der.problems.slice(0, 12).map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        )}
+        {der.collisions.length > 0 ? (
+          <>
+            <div className="btn-row">
+              <Button kind="ghost" onClick={() => st.fixCollisions()}>一键消除干涉</Button>
+              <Button kind="ghost" onClick={() => props.onIssue([])}>清除高亮</Button>
+            </div>
+            <p className="tip">点任意一条 → 视口里把这两颗电芯描红并把镜头推过去；「一键消除」按最大穿透量加间隙重排，再把超出的部分自动扩箱。</p>
+            <div className="colli">
+              {der.collisions.slice(0, 10).map((c, i) => {
+                const ids =
+                  c.ids ??
+                  [c.aId, c.bId]
+                    .filter((x) => x.includes(':'))
+                    .map((x) => x.split(':')[1] as string);
+                return (
+                  <button
+                    type="button"
+                    key={`${c.aId}-${c.bId}-${i}`}
+                    className="colli-row"
+                    onClick={() => props.onIssue(ids)}
+                  >
+                    <span>{c.aLabel} ↔ {c.bLabel}{c.ids && c.ids.length > 1 ? `（${c.ids.length} 颗）` : ''}</span>
+                    <b>{c.overlap}mm</b>
+                  </button>
+                );
+              })}
+              {der.collisions.length > 10 ? <div className="colli-more">… 另有 {der.collisions.length - 10} 处</div> : null}
+            </div>
+          </>
+        ) : null}
+      </Section>
+
+      <Section title="出图 / 导出" hint="DXF R12 · mm">
+        <div className="kv">
+          <span>展开尺寸</span>
+          <b>{der.flat.bbox.w.toFixed(1)} × {der.flat.bbox.h.toFixed(1)} mm</b>
+          <span>开孔 / 折弯</span>
+          <b>{der.flat.holes.length} 处 / {der.flat.bends.length} 条</b>
+          <span>单折补偿</span>
+          <b>{bendAllowance(doc.enclosure).toFixed(2)} mm</b>
+        </div>
+        <div className="grid2">
+          <Num label="折弯内半径 r" value={doc.enclosure.bend.r} min={0} max={20} step={0.5} unit="mm" onChange={(v) => st.setBend({ r: v })} />
+          <Num label="K 因子" value={doc.enclosure.bend.k} min={0} max={0.5} step={0.01} onChange={(v) => st.setBend({ k: v })} />
+        </div>
+        <p className="tip">展开长度按中性层算：每道 90° 折弯多出 (π/2)(r + K·板厚)；K 取 0 即退化成净尺寸展开。</p>
+        <div className="btn-row">
+          <Button kind="primary" onClick={props.onPreview}>展开图预览</Button>
+          <Button onClick={props.onExportDxf}>导出 DXF</Button>
+        </div>
+        <div className="btn-row">
+          <Button kind="ghost" onClick={() => {
+            download(`${doc.name || 'pack'}-BOM.csv`, `\ufeff${bomToCsv(der.bom)}`, 'text/csv');
+            props.onToast('BOM 已导出');
+          }}>导出 BOM</Button>
+          <Button kind="ghost" onClick={() => st.setView({ clip: doc.view.clip >= 0.999 ? 0.55 : 1 })}>
+            {doc.view.clip >= 0.999 ? '剖切一半' : '取消剖切'}
+          </Button>
+        </div>
+        <Slide
+          label="剖切位置"
+          value={doc.view.clip}
+          min={0}
+          max={1}
+          step={0.01}
+          onChange={(v) => st.setView({ clip: v })}
+          fmt={(v: number) => (v >= 0.999 ? '关闭' : `${Math.round(v * 100)}%`)}
+        />
+      </Section>
+
+      <Section title="装配动画" hint={`合箱 ${Math.round(doc.view.explode * 100)}%`}>
+        <Slide
+          label="爆炸 / 拆箱"
+          value={doc.view.explode}
+          min={0}
+          max={1}
+          step={0.01}
+          fmt={(v) => `${Math.round(v * 100)}%`}
+          onChange={(v) => {
+            st.setView({ explode: v });
+            props.onExplode(v);
+          }}
+        />
+        <div className="btn-row">
+          <Button kind="primary" onClick={props.onPlay}>播放装配动画</Button>
+          <Button onClick={props.onRecord}>导出视频</Button>
+          <Button onClick={props.onGif}>导出 GIF</Button>
+        </div>
+        <p className="tip">播放时上盖抬起、各层分开再合箱；「导出视频」会录下完整一轮（约 2.8s，优先 mp4，不支持则 webm）。</p>
+      </Section>
+
+      <Section title="预设" hint={`${presets.length} 条`}>
+        <div className="btn-row">
+          <input className="inp" placeholder="预设名称" value={presetName} onChange={(e) => setPresetName(e.target.value)} />
+        </div>
+        <div className="btn-row">
+          <input className="inp" placeholder="分组（可选，如 小包 / 12S1P）" value={presetGroup} onChange={(e) => setPresetGroup(e.target.value)} />
+        </div>
+        <div className="btn-row">
+          <Button onClick={() => { st.savePreset(presetName, 'pack', presetGroup); setPresetName(''); }}>存当前包</Button>
+          <Button onClick={() => { st.savePreset(presetName, 'project', presetGroup); setPresetName(''); }}>存整个项目</Button>
+        </div>
+        <p className="tip">「存当前包」= 只记这一个包；「存整个项目」= 记下所有包（多包/阶梯仓整套）。</p>
+        {presets.length > 0 ? (
+          <div className="preset-bar">
+            <span className="preset-bar-label">已选 {checked.length}</span>
+            <button
+              type="button"
+              className="mini"
+              onClick={() => setChecked(checked.length === presets.length ? [] : presets.map((p) => p.id))}
+            >
+              {checked.length === presets.length ? '全不选' : '全选'}
+            </button>
+            <button
+              type="button"
+              className="mini"
+              disabled={checked.length === 0}
+              onClick={() => { st.applyPresets(checked); }}
+            >
+              批量应用
+            </button>
+            <button
+              type="button"
+              className="mini del"
+              disabled={checked.length === 0}
+              onClick={() => { st.removePresets(checked); setChecked([]); }}
+            >
+              批量删除
+            </button>
+          </div>
+        ) : null}
+        <div className="preset-list">
+          {grouped.map(([g, list]) => (
+            <div key={g}>
+              <div className="preset-group">{g}</div>
+              {list.map((p) => (
+                <div key={p.id} className="preset-row">
+                  <input
+                    type="checkbox"
+                    checked={checked.includes(p.id)}
+                    onChange={(e) => setChecked(e.target.checked ? [...checked, p.id] : checked.filter((x) => x !== p.id))}
+                  />
+                  <span className="preset-name" title={p.name}>
+                    {p.name}
+                    <em className="preset-scope">{p.scope === 'project' ? '整项目' : '单包'}</em>
+                  </span>
+                  <button type="button" className="mini" onClick={() => st.applyPreset(p.id)}>应用</button>
+                  <button type="button" className="mini del" onClick={() => st.removePreset(p.id)}>×</button>
+                </div>
+              ))}
+            </div>
+          ))}
+          {presets.length === 0 ? <div className="empty">存一套配置，下次一键套用</div> : null}
+        </div>
+      </Section>
+    </aside>
+  );
+}
