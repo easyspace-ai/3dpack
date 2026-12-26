@@ -1788,3 +1788,22 @@ DXF 给钣金、纸样给裁剪、ZIP 给切片 —— 但对接客户 / 内部�
 | 再排回 12S1P | 回到 `12S1P 38.4V 280Ah 10.75kWh`，包体 `295×207×528`，电芯与铜排布局与初始一致（外壳需手动「箱体贴合」缩回） |
 - `vitest` +4 → **83 passed**（12 芯恰好铺满、32 芯装不下不硬塞、100 芯不选长条、单芯/非法输入不崩）。
 - 截图：`docs/shots/ui-v26-arrange.png`（16S2P 排布完成）。
+
+## 42. v2.7：加载感知（骨架屏 + STEP 不再冻界面）
+
+### 42.1 两个"卡住"的错觉
+1. **首屏白屏**：`index-B6PTwNLt.js` 993KB（gzip 286KB），弱网下几秒钟什么都没有，用户以为打不开。
+2. **STEP 参考件解析**：`Viewport.loadReference` 里原本直接在主线程 `occt.ReadStepFile(...)`，11.4MB 的 AP242 要 16s —— 这期间 CSS 动画都不动，圆形 spinner 也是死的，等于"假进度条"。
+
+### 42.2 做法
+- **骨架屏**：`index.html` 内联 `#splash`（品牌 + 流光进度条 + 「正在加载 3D 内核与本地工程…」），不走 JS 依赖，HTML 一到就画出来；`App` 首个 `useEffect` 里 `document.getElementById('splash')?.remove()`。生产环境实测 600ms 时已移除（本地），弱网才是它发挥的时候。
+- **STEP 改走 Worker**：复用 `src/io/meshIO.ts` 的 `parseMeshFile`（`stepParse.worker.ts` 里跑 OCCT wasm，Transferable 回传 `Float32Array`），参考件分支从 30 行主线程代码缩成 3 行 `parseMeshFile → meshesToObject`。解析期间主线程空出来，`setInterval` 计时的「· 已 3s」能正常跳动，`onHint` 还能报「OCCT 正在生成三角网格…」。
+- **进度条 `.busy-bar`**：画布底部居中（`bottom: 74px`）、转圈 + 文件名 + 体积 + 秒数；放在底部是因为顶部 HUD 已经有 5 格数据，压上去会盖住「干涉」那格（第一版 `top:12` 就是这么撞的）。失败与异常都在 `catch` 里收掉 `busy`，不留残影。
+
+### 42.3 实测
+| 项 | 结果 |
+| --- | --- |
+| 11.4MB STEP（worker） | **12.7s** 完成（主线程版 16.0s），期间界面可交互、计时每秒刷新 |
+| 导入后 | chip 显示 `钜恒超容32S模组套料.step`，尺寸 `641×280×155`，可继续「对位」 |
+| 骨架屏 | 首帧移除，无残留遮罩 |
+- 截图：`docs/shots/ui-v27-busy.png`（解析中进度条）、`ui-v27-step-worker.png`（worker 解析完成）。

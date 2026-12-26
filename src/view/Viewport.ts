@@ -1567,24 +1567,10 @@ export class Viewport {
           new THREE.MeshStandardMaterial({ color: 0x8aa0b8, metalness: 0.2, roughness: 0.75, flatShading: true }),
         );
       } else if (lower.endsWith('.step') || lower.endsWith('.stp')) {
-        // STEP：opencascade wasm 内核，按需动态加载（约 7MB，不占主包）
-        const [{ default: occtFactory }, { default: wasmUrl }] = await Promise.all([
-          import('occt-import-js'),
-          import('occt-import-js/dist/occt-import-js.wasm?url'),
-        ]);
-        const occt = await occtFactory({ locateFile: () => wasmUrl as string });
-        const res = occt.ReadStepFile(new Uint8Array(await file.arrayBuffer()), null);
-        if (!res.success || res.meshes.length === 0) return null;
-        const group = new THREE.Group();
-        for (const m of res.meshes) {
-          const g = new THREE.BufferGeometry();
-          g.setAttribute('position', new THREE.Float32BufferAttribute(m.attributes.position.array, 3));
-          if (m.attributes.normal) g.setAttribute('normal', new THREE.Float32BufferAttribute(m.attributes.normal.array, 3));
-          if (m.index?.array?.length) g.setIndex(m.index.array);
-          if (!m.attributes.normal) g.computeVertexNormals();
-          group.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x8aa0b8, metalness: 0.2, roughness: 0.75 })));
-        }
-        obj = group;
+        // STEP 走 Web Worker（主线程解析 11MB 级文件会冻结界面十几秒）
+        const { parseMeshFile, meshesToObject } = await import('../io/meshIO');
+        const parsed = await parseMeshFile(file, (stage) => this.hooks.onHint?.(stage === 'parsing' ? 'OCCT 正在生成三角网格…' : '正在加载 OCCT 内核…'));
+        obj = meshesToObject(parsed.meshes);
       } else if (lower.endsWith('.obj')) {
         const { OBJLoader } = await import('three/examples/jsm/loaders/OBJLoader.js');
         obj = new OBJLoader().parse(await file.text());

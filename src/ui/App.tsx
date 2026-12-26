@@ -50,6 +50,8 @@ export function App(): React.ReactElement {
   const [typeDlg, setTypeDlg] = React.useState(false);
   const [immersive, setImmersive] = React.useState(false);
   const [toast, setToast] = React.useState('');
+  /** 长任务进度文字（STEP 解析等），非空时画布顶部显示进度条 */
+  const [busy, setBusy] = React.useState('');
   const dragType = React.useRef<string | null>(null);
   const lastHint = React.useRef('');
   const [keysOpen, setKeysOpen] = React.useState(false);
@@ -67,6 +69,11 @@ export function App(): React.ReactElement {
   const say = React.useCallback((s: string) => {
     setToast(s);
     window.setTimeout(() => setToast((cur) => (cur === s ? '' : cur)), 2400);
+  }, []);
+
+  // 首帧后移除骨架屏（index.html 里内联的那块）
+  React.useEffect(() => {
+    document.getElementById('splash')?.remove();
   }, []);
 
   // 视口初始化
@@ -483,7 +490,17 @@ export function App(): React.ReactElement {
   const onRefFile = (file: File): void => {
     const vp = vpRef.current;
     if (!vp) return;
+    const mb = Math.max(0.1, file.size / 1024 / 1024);
+    const t0 = Date.now();
+    setBusy(`正在解析 ${file.name}（${mb.toFixed(1)} MB）…`);
+    // 长解析（STEP 走 OCCT，十几秒）给个计时，避免"卡死"错觉
+    const tick = window.setInterval(() => {
+      const s2 = Math.round((Date.now() - t0) / 1000);
+      setBusy(`正在解析 ${file.name}（${mb.toFixed(1)} MB）· 已 ${s2}s`);
+    }, 1000);
     void vp.loadReference(file).then((r) => {
+      window.clearInterval(tick);
+      setBusy('');
       if (!r) {
         say('参考件解析失败（支持 glb / gltf / stl / obj / step）');
         return;
@@ -494,6 +511,10 @@ export function App(): React.ReactElement {
       persistRef(r.name, 1);
       const [sx, sy, sz] = r.size;
       say(`参考件已载入：${r.name}　${Math.round(sx)}×${Math.round(sy)}×${Math.round(sz)} mm`);
+    }).catch((e: unknown) => {
+      window.clearInterval(tick);
+      setBusy('');
+      say(`参考件解析失败：${e instanceof Error ? e.message : String(e)}`);
     });
   };
 
@@ -997,6 +1018,12 @@ export function App(): React.ReactElement {
         </div>
         {immersive ? (
           <button className="imm-exit" type="button" onClick={() => setImmersive(false)}>退出沉浸 · Esc</button>
+        ) : null}
+        {busy ? (
+          <div className="busy-bar">
+            <i />
+            <span>{busy}</span>
+          </div>
         ) : null}
         {toast ? <div className="toast">{toast}</div> : null}
       </main>

@@ -12,9 +12,36 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="PackForge" />
+    <style>
+      #splash {
+        position: fixed; inset: 0; z-index: 999; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 14px;
+        background: radial-gradient(120% 90% at 50% 0%, #12181f 0%, #0c1016 42%, #070a0e 100%);
+        color: #d5e0ee; font: 13px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+      #splash .sk-brand { display: flex; align-items: center; gap: 10px; font-size: 15px; letter-spacing: 0.18em; color: #eaf3ff; }
+      #splash .sk-dot {
+        width: 26px; height: 26px; border-radius: 8px;
+        background: linear-gradient(135deg, #3f8cff, #16c2b0);
+        box-shadow: 0 0 18px rgba(63, 140, 255, 0.45);
+      }
+      #splash .sk-sub { color: #6d7c8e; font-size: 12px; letter-spacing: 0.06em; }
+      #splash .sk-bar { width: 168px; height: 3px; border-radius: 2px; background: #16202c; overflow: hidden; }
+      #splash .sk-bar i {
+        display: block; width: 40%; height: 100%; border-radius: 2px;
+        background: linear-gradient(90deg, #3f8cff, #16c2b0);
+        animation: sk-run 1.15s ease-in-out infinite;
+      }
+      @keyframes sk-run { 0% { transform: translateX(-100%); } 100% { transform: translateX(320%); } }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <div id="splash">
+      <div class="sk-brand"><span class="sk-dot"></span>PACKFORGE</div>
+      <div class="sk-bar"><i></i></div>
+      <div class="sk-sub">正在加载 3D 内核与本地工程…</div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
