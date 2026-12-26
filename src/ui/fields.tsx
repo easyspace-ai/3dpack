@@ -1,7 +1,18 @@
 import React from 'react';
 
-export function Section(props: { title: string; children: React.ReactNode; open?: boolean; hint?: string }): React.ReactElement {
+/** 当前激活的分页（参数 / 设计 / 显示 / 数据），Section 按 tab 归属自动显隐 */
+export const TabCtx = React.createContext<string>('param');
+
+export function Section(props: {
+  title: string;
+  children: React.ReactNode;
+  open?: boolean;
+  hint?: string;
+  tab?: string;
+}): React.ReactElement | null {
+  const active = React.useContext(TabCtx);
   const [open, setOpen] = React.useState(props.open ?? true);
+  if (props.tab && props.tab !== active) return null;
   return (
     <section className={`sec${open ? ' open' : ''}`}>
       <button className="sec-head" onClick={() => setOpen((v) => !v)} type="button">

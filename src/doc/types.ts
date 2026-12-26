@@ -185,6 +185,10 @@ export interface ViewState {
   explode: number; // 0..1，0 = 合箱
   showNumbers: boolean;
   showBars: boolean;
+  /** 编号字号倍率（默认 1） */
+  numScale?: number;
+  /** 编号额外抬升（mm，默认 0；多层堆叠时看得更清） */
+  numLift?: number;
 }
 
 export interface Doc {

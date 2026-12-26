@@ -495,9 +495,17 @@ export class Viewport {
         const off = numOff.get(pd.type.id) ?? [];
         arr.push(
           new THREE.Matrix4().compose(
-            new THREE.Vector3(c.pos[0] + pd.pack.origin[0], c.pos[1] + pd.type.h + numberLift(pd.type) + lift, c.pos[2] + pd.pack.origin[2] + numberShiftZ(pd.type)),
+            new THREE.Vector3(
+              c.pos[0] + pd.pack.origin[0],
+              c.pos[1] + pd.type.h + numberLift(pd.type) + (this.doc?.view.numLift ?? 0) + lift,
+              c.pos[2] + pd.pack.origin[2] + numberShiftZ(pd.type),
+            ),
             new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ((c.rot ?? 0) * Math.PI) / 180),
-            new THREE.Vector3(set.numberSize, 1, set.numberSize),
+            new THREE.Vector3(
+              set.numberSize * (this.doc?.view.numScale ?? 1),
+              1,
+              set.numberSize * (this.doc?.view.numScale ?? 1),
+            ),
           ),
         );
         off.push(tileOf(c.no));
@@ -624,12 +632,25 @@ export class Viewport {
       ctx.font = `bold ${fs}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(8,14,20,0.82)';
-      ctx.fillRect(0, 0, cv.width, cv.height);
-      ctx.strokeStyle = 'rgba(127,208,255,0.65)';
+      // 金色圆角牌（对标视频里的尺寸标注）
+      const rrad = 12;
+      ctx.beginPath();
+      ctx.moveTo(rrad, 0);
+      ctx.lineTo(cv.width - rrad, 0);
+      ctx.quadraticCurveTo(cv.width, 0, cv.width, rrad);
+      ctx.lineTo(cv.width, cv.height - rrad);
+      ctx.quadraticCurveTo(cv.width, cv.height, cv.width - rrad, cv.height);
+      ctx.lineTo(rrad, cv.height);
+      ctx.quadraticCurveTo(0, cv.height, 0, cv.height - rrad);
+      ctx.lineTo(0, rrad);
+      ctx.quadraticCurveTo(0, 0, rrad, 0);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(28, 24, 12, 0.92)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(232, 190, 96, 0.75)';
       ctx.lineWidth = 3;
-      ctx.strokeRect(1.5, 1.5, cv.width - 3, cv.height - 3);
-      ctx.fillStyle = '#bfe6ff';
+      ctx.stroke();
+      ctx.fillStyle = '#ffd88a';
       ctx.fillText(text, cv.width / 2, cv.height / 2 + 2);
       const tex = new THREE.CanvasTexture(cv);
       tex.colorSpace = THREE.SRGBColorSpace;

@@ -149,6 +149,6 @@ export function createDoc(): Doc {
     library,
     packs: [pack],
     activeId: pack.id,
-    view: { clip: 1, explode: 0, showNumbers: true, showBars: true },
+    view: { clip: 1, explode: 0, showNumbers: true, showBars: true, numScale: 1, numLift: 0 },
   };
 }

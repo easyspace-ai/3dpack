@@ -80,7 +80,9 @@ export function fromProject(text: string): Doc {
   const doc = raw.version === 2 && Array.isArray(raw.packs) ? (raw as unknown as Doc) : migrate(raw);
   doc.library = doc.library.map(normalizeType);
   if (!doc.packs || doc.packs.length === 0) throw new Error('项目文件里没有电池包');
-  if (!doc.view) doc.view = { clip: 1, explode: 0, showNumbers: true, showBars: true };
+  if (!doc.view) doc.view = { clip: 1, explode: 0, showNumbers: true, showBars: true, numScale: 1, numLift: 0 };
+  if (doc.view.numScale == null) doc.view.numScale = 1;
+  if (doc.view.numLift == null) doc.view.numLift = 0;
   if (!Array.isArray(doc.enclosure.parts)) doc.enclosure.parts = [];
   if (!doc.enclosure.bend) doc.enclosure.bend = { r: 1, k: 0.42 };
   if (!doc.enclosure.ext) doc.enclosure.ext = { enabled: false, side: 'pz', w: 120, d: 150, align: 'corner' };

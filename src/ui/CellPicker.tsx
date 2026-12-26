@@ -23,6 +23,10 @@ function groupOf(t: CellType): Group {
   return 'prism';
 }
 
+/**
+ * 电芯型号条 + 型号库浮层。
+ * 收起时只占左上角一行（当前型号 + 尺寸 + 换型号），点开才铺开网格，避免常驻面板吃掉画布。
+ */
 export function CellPicker(props: {
   compact?: boolean;
   onDragType: (id: string) => void;
@@ -34,11 +38,9 @@ export function CellPicker(props: {
   const [tab, setTab] = React.useState<Group>('all');
   const [q, setQ] = React.useState('');
   const [brand, setBrand] = React.useState('all');
-  const [minCap, setMinCap] = React.useState(0);
-  const [maxT, setMaxT] = React.useState(0);
-  const [cm, setCm] = React.useState(false);
-  const [collapsed, setCollapsed] = React.useState(!!props.compact);
+  const [open, setOpen] = React.useState(false);
 
+  const cur = library.find((c) => c.id === active) ?? library[0]!;
   const brands = React.useMemo(() => Array.from(new Set(library.map((c) => c.brand))), [library]);
 
   const list = React.useMemo(() => {
@@ -46,89 +48,88 @@ export function CellPicker(props: {
     return library.filter((c) => {
       if (tab !== 'all' && groupOf(c) !== tab) return false;
       if (brand !== 'all' && c.brand !== brand) return false;
-      if (minCap > 0 && c.capAh < minCap) return false;
-      if (maxT > 0 && c.t > maxT) return false;
       if (!kw) return true;
       return `${c.brand} ${c.model} ${c.capAh} ${c.volt} ${c.t}x${c.w}x${c.h}`.toLowerCase().includes(kw);
     });
-  }, [library, tab, q, brand, minCap, maxT]);
+  }, [library, tab, q, brand]);
 
-  const fmt = (mm: number): string => (cm ? String(Number((mm / 10).toFixed(2))) : String(mm));
+  const pick = (id: string): void => {
+    setTypeId(id);
+    setOpen(false);
+  };
 
   return (
-    <div className={collapsed ? 'picker collapsed' : 'picker'}>
-      <div className="picker-head">
-        <span>电芯库</span>
-        {collapsed ? null : (
-          <input className="picker-search" placeholder="型号 / 品牌 / Ah" value={q} onChange={(e) => setQ(e.target.value)} />
-        )}
-        <button className="picker-toggle" title={collapsed ? '展开电芯库' : '收起电芯库'} onClick={() => setCollapsed(!collapsed)}>
-          {collapsed ? '»' : '«'}
+    <>
+      <div className={`modbar${open ? ' on' : ''}`}>
+        <span className="mod-swatch" style={{ background: cur.color }} />
+        <span className="mod-name">{cur.model}</span>
+        <span className="mod-spec">
+          {cur.capAh}Ah · {cur.t}×{cur.w}×{cur.h}
+        </span>
+        <button type="button" className="mod-btn" onClick={() => setOpen((v) => !v)} title="切换电芯型号">
+          {open ? '收起' : '换型号'}
         </button>
       </div>
 
-      {collapsed ? null : (
-        <>
-          <div className="chips">
-            {TABS.map((t) => (
-              <button key={t.key} type="button" className={`chip${tab === t.key ? ' on' : ''}`} onClick={() => setTab(t.key)}>
-                {t.label}
-              </button>
-            ))}
-            <button type="button" className="chip new" onClick={props.onCreateType} title="新建自定义型号">＋</button>
-          </div>
-
-          <div className="filter-row">
-            <select className="mini-sel" value={brand} onChange={(e) => setBrand(e.target.value)}>
+      {open ? (
+        <div className="lib-pop">
+          <div className="lib-head">
+            <input
+              className="lib-search"
+              placeholder="型号 / 品牌 / Ah / 尺寸"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              autoFocus
+            />
+            <select className="lib-brand" value={brand} onChange={(e) => setBrand(e.target.value)}>
               <option value="all">全部品牌</option>
               {brands.map((b) => (
                 <option key={b} value={b}>{b}</option>
               ))}
             </select>
-            <label className="mini-num">
-              ≥
-              <input value={minCap || ''} placeholder="Ah" onChange={(e) => setMinCap(Number(e.target.value) || 0)} />
-            </label>
-            <label className="mini-num">
-              t≤
-              <input value={maxT || ''} placeholder="mm" onChange={(e) => setMaxT(Number(e.target.value) || 0)} />
-            </label>
-            <button type="button" className={`unit-tg${cm ? ' on' : ''}`} onClick={() => setCm(!cm)} title="切换显示单位">
-              {cm ? 'cm' : 'mm'}
-            </button>
+            <button type="button" className="lib-new" onClick={props.onCreateType} title="新建自定义型号">＋</button>
+            <button type="button" className="lib-close" onClick={() => setOpen(false)}>×</button>
           </div>
-
-          <div className="picker-grid">
+          <div className="lib-chips">
+            {TABS.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                className={`chip${tab === t.key ? ' on' : ''}`}
+                onClick={() => setTab(t.key)}
+              >
+                {t.label}
+              </button>
+            ))}
+            <span className="lib-count">{list.length} 款</span>
+          </div>
+          <div className="lib-grid">
             {list.map((c) => (
               <button
                 key={c.id}
                 type="button"
-                className={`cell-card${c.id === active ? ' on' : ''}`}
+                className={`lib-card${c.id === active ? ' on' : ''}`}
                 draggable
                 onDragStart={(e) => {
                   props.onDragType(c.id);
                   e.dataTransfer.setData('text/plain', c.id);
                   e.dataTransfer.effectAllowed = 'copy';
                 }}
-                onClick={() => setTypeId(c.id)}
-                title={`${c.brand} ${c.model}｜宽 ${fmt(c.t)} × 长 ${fmt(c.w)} × 高 ${fmt(c.h)} ${cm ? 'cm' : 'mm'}`}
+                onClick={() => pick(c.id)}
+                title={`${c.brand} ${c.model}｜${c.t}×${c.w}×${c.h} mm`}
               >
-                <span className="cell-swatch" style={{ background: c.color }} />
-                <span className="cell-name">{c.model}</span>
-                <span className="cell-meta">
-                  {c.capAh}Ah · {c.volt}V
-                </span>
-                <span className="cell-dim">
-                  {fmt(c.t)}×{fmt(c.w)}×{fmt(c.h)}
-                </span>
-                {c.builtin === false ? <span className="cell-tag">自定义</span> : null}
+                <span className="lib-swatch" style={{ background: c.color }} />
+                <span className="lib-name">{c.model}</span>
+                <span className="lib-meta">{c.capAh}Ah</span>
+                <span className="lib-dim">{c.t}×{c.w}×{c.h}</span>
+                {c.builtin === false ? <span className="lib-tag">自定义</span> : null}
               </button>
             ))}
             {list.length === 0 ? <div className="empty">没有匹配的型号</div> : null}
           </div>
-          <div className="picker-foot">点击换型号重排 · 拖进视口放单颗</div>
-        </>
-      )}
-    </div>
+          <div className="lib-foot">点击 = 换型号并重排 · 拖进画布 = 放单颗</div>
+        </div>
+      ) : null}
+    </>
   );
 }

@@ -8,7 +8,7 @@ import { PART_KINDS, PART_SPECS } from '../domain/parts';
 import { bomToCsv } from '../domain/bom';
 import { pitch, termSizeOf } from '../domain/layout';
 import { download } from '../io/project';
-import { Button, Num, Row, Section, Sel, Slide, Toggle } from './fields';
+import { Button, Num, Row, Section, Sel, Slide, TabCtx, Toggle } from './fields';
 
 const PANELS: PanelKey[] = ['top', 'bottom', 'left', 'right', 'front', 'back'];
 
@@ -47,6 +47,7 @@ export function RightPanel(props: {
   const type = pd.type;
   const eff = termSizeOf(type);
   const { cols, rows } = gridCount(der);
+  const [tab, setTab] = React.useState<'param' | 'design' | 'view' | 'data'>('param');
   const [presetName, setPresetName] = React.useState('');
   const [presetGroup, setPresetGroup] = React.useState('');
   const [checked, setChecked] = React.useState<string[]>([]);
@@ -63,24 +64,41 @@ export function RightPanel(props: {
 
   const cutPanel = (panel: PanelKey): Cutout[] => doc.enclosure.cutouts.filter((c) => c.panel === panel);
 
-  return (
-    <aside className="panel right scroll">
-      <div className="ov">
-        <div className="ov-title">
-          {der.elec.series}S{der.elec.parallel}P
-          <em>{der.elec.cellCount} 颗</em>
-        </div>
-        <div className="ov-grid">
-          <span>电压</span><b>{der.elec.voltage} V</b>
-          <span>容量</span><b>{der.elec.capacityAh} Ah</b>
-          <span>能量</span><b>{der.elec.energyKwh} kWh</b>
-          <span>电芯重</span><b>{der.elec.weightKg} kg</b>
-          <span>外廓</span><b>{der.size.x.toFixed(0)}×{der.size.y.toFixed(0)}×{der.size.z.toFixed(0)}</b>
-          <span>干涉</span><b className={der.collisions.length ? 'bad' : 'ok'}>{der.collisions.length ? `${der.collisions.length} 处` : '无'}</b>
-        </div>
-      </div>
+  const TABS = [
+    { k: 'param', label: '参数' },
+    { k: 'design', label: '设计' },
+    { k: 'view', label: '显示' },
+    { k: 'data', label: '数据' },
+  ] as const;
 
-      <Section title="电池包" hint={`${doc.packs.length} 个${doc.packs.length > 1 ? '（可分层）' : ''}`}>
+  return (
+    <aside className="panel right">
+      <div className="p-sum">
+        <span><b>{der.elec.series}S{der.elec.parallel}P</b></span>
+        <span>{der.elec.voltage}V</span>
+        <span>{der.elec.capacityAh}Ah</span>
+        <span>{der.elec.energyKwh}kWh</span>
+        <span>{der.size.x.toFixed(0)}×{der.size.y.toFixed(0)}×{der.size.z.toFixed(0)}</span>
+        <span className={der.collisions.length ? 'bad' : 'ok'}>
+          {der.collisions.length ? `${der.collisions.length} 干涉` : '无干涉'}
+        </span>
+      </div>
+      <div className="ptabs">
+        {TABS.map((t) => (
+          <button
+            key={t.k}
+            type="button"
+            className={`ptab${tab === t.k ? ' on' : ''}`}
+            onClick={() => setTab(t.k)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <TabCtx.Provider value={tab}>
+      <div className="scroll">
+
+      <Section title="电池包" tab="param" hint={`${doc.packs.length} 个${doc.packs.length > 1 ? '（可分层）' : ''}`}>
         <div className="pack-list">
           {doc.packs.map((p) => (
             <div key={p.id} className={`pack-row${p.id === doc.activeId ? ' on' : ''}`}>
@@ -113,23 +131,21 @@ export function RightPanel(props: {
         <p className="tip">一个电池仓可放多个包：新增会并排到右侧（阶梯仓），↑↓ 调层高，超过仓高自动扩箱。</p>
       </Section>
 
-      <Section title="电池组" hint={`${pd.pack.cells.length} 颗`}>
+      <Section title="电池组" tab="param" hint={`${pd.pack.cells.length} 颗`}>
         <Sel
           label="电芯型号"
           value={pack.typeId}
-          options={doc.library.map((c) => ({ value: c.id, label: `${c.brand} ${c.model} · ${c.capAh}Ah` }))}
+          options={doc.library.map((c) => ({ value: c.id, label: `${c.model} · ${c.capAh}Ah` }))}
           onChange={(v) => st.setTypeId(v)}
         />
         <div className="kv">
-          <span>尺寸 宽×长×高</span>
-          <b>{type.t}×{type.w}×{type.h} mm</b>
+          <span>尺寸</span>
+          <b>{type.t}×{type.w}×{type.h}</b>
           <span>极柱</span>
           <b>
-            {type.termShape === 'square'
-              ? `方 ${eff.a}×${eff.b}`
-              : `圆 φ${eff.a}`}
-            {' / '}
-            {type.termLayout === 'both-ends' ? '一顶一底' : `同端 间距 ${type.termGap}`}
+            {type.termShape === 'square' ? `${eff.a}×${eff.b}` : `φ${eff.a}`}
+            {' · '}
+            {type.termLayout === 'both-ends' ? '双端' : '同端'}
           </b>
         </div>
         <Num label="电芯间隙" value={pack.gap} min={0} max={40} unit="mm" onChange={(v) => st.setGap(v)} />
@@ -196,7 +212,7 @@ export function RightPanel(props: {
         <Toggle label="显示编号" checked={doc.view.showNumbers} onChange={(v) => st.setView({ showNumbers: v })} />
       </Section>
 
-      <Section title="箱体 / 电池仓" hint={`${doc.enclosure.w}×${doc.enclosure.h}×${doc.enclosure.d}`}>
+      <Section title="箱体 / 电池仓" tab="param" hint={`${doc.enclosure.w}×${doc.enclosure.h}×${doc.enclosure.d}`}>
         <Num label="内宽 W(X)" value={doc.enclosure.w} min={40} unit="mm" onChange={(v) => st.setEnc({ w: v })} />
         <Num label="内高 H(Y)" value={doc.enclosure.h} min={40} unit="mm" onChange={(v) => st.setEnc({ h: v })} />
         <Num label="内深 D(Z)" value={doc.enclosure.d} min={40} unit="mm" onChange={(v) => st.setEnc({ d: v })} />
@@ -258,7 +274,7 @@ export function RightPanel(props: {
         />
       </Section>
 
-      <Section title="走线 / 汇流排" hint={`${pd.bars.length} 条 · ${Math.round(pd.barLength)}mm`}>
+      <Section title="走线 / 汇流排" tab="design" hint={`${pd.bars.length} 条 · ${Math.round(pd.barLength)}mm`}>
         <div className="kv">
           <span>串联片</span><b>{pd.topology.edges.filter((e) => e.kind === 'series').length}</b>
           <span>并联片</span><b>{pd.topology.edges.filter((e) => e.kind === 'parallel').length}</b>
@@ -283,7 +299,7 @@ export function RightPanel(props: {
         <p className="tip">接线模式下：点第一颗的端子 → 点第二颗的端子即建成一条；点已有铜排则删除。Esc 退出。</p>
       </Section>
 
-      <Section title="包覆 / 绝缘" hint={[pack.epoxy.enabled ? '环氧' : '', pack.foam.enabled ? '泡棉' : '', pack.bms.enabled ? 'BMS' : ''].filter(Boolean).join(' · ')}>
+      <Section title="包覆 / 绝缘" tab="design" hint={[pack.epoxy.enabled ? '环氧' : '', pack.foam.enabled ? '泡棉' : '', pack.bms.enabled ? 'BMS' : ''].filter(Boolean).join(' · ')}>
         <Toggle label="环氧板（包底）" checked={pack.epoxy.enabled} onChange={(v) => st.commit((d) => { activePack(d).epoxy.enabled = v; })} />
         <Num label="环氧厚" value={pack.epoxy.t} min={0.5} max={10} step={0.5} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).epoxy.t = v; })} />
         <Toggle label="泡棉（四周）" checked={pack.foam.enabled} onChange={(v) => st.commit((d) => { activePack(d).foam.enabled = v; })} />
@@ -370,7 +386,7 @@ export function RightPanel(props: {
         <p className="tip">{pd.stacked ? '当前包上方有包 → 已生成隔板' : '该包上方还没有包，隔板暂不生成'}</p>
       </Section>
 
-      <Section title="元器件" hint={`${doc.enclosure.parts.length} 件 · 联动开孔`}>
+      <Section title="元器件" tab="design" hint={`${doc.enclosure.parts.length} 件 · 联动开孔`}>
         <div className="part-list">
           {doc.enclosure.parts.map((p) => (
             <div key={p.id} className="part-card">
@@ -411,7 +427,7 @@ export function RightPanel(props: {
         <p className="tip">贴在选定面板上，勾了「联动开孔」就自动在钣金件上开洞，DXF / BOM 同步。</p>
       </Section>
 
-      <Section title="组件开孔" hint={`${der.cutouts.length} 处（含联动 ${der.cutouts.length - doc.enclosure.cutouts.filter((c) => !c.partId).length}）`}>
+      <Section title="组件开孔" tab="design" hint={`${der.cutouts.length} 处（含联动 ${der.cutouts.length - doc.enclosure.cutouts.filter((c) => !c.partId).length}）`}>
         <div className="cut-list">
           {doc.enclosure.cutouts.filter((c) => !c.partId).map((c) => (
             <div key={c.id} className="cut-row">
@@ -449,7 +465,7 @@ export function RightPanel(props: {
         </div>
       </Section>
 
-      <Section title="校验" hint={der.problems.length ? `${der.problems.length} 项` : '通过'}>
+      <Section title="校验" tab="data" hint={der.problems.length ? `${der.problems.length} 项` : '通过'}>
         {der.problems.length === 0 ? (
           <div className="ok-line">✓ 干涉 / 容纳 / 拓扑自检均通过</div>
         ) : (
@@ -491,7 +507,7 @@ export function RightPanel(props: {
         ) : null}
       </Section>
 
-      <Section title="出图 / 导出" hint="DXF R12 · mm">
+      <Section title="出图 / 导出" tab="data" hint="DXF R12 · mm">
         <div className="kv">
           <span>展开尺寸</span>
           <b>{der.flat.bbox.w.toFixed(1)} × {der.flat.bbox.h.toFixed(1)} mm</b>
@@ -529,7 +545,7 @@ export function RightPanel(props: {
         />
       </Section>
 
-      <Section title="装配动画" hint={`合箱 ${Math.round(doc.view.explode * 100)}%`}>
+      <Section title="装配动画" tab="view" hint={`合箱 ${Math.round(doc.view.explode * 100)}%`}>
         <Slide
           label="爆炸 / 拆箱"
           value={doc.view.explode}
@@ -550,7 +566,7 @@ export function RightPanel(props: {
         <p className="tip">播放时上盖抬起、各层分开再合箱；「导出视频」会录下完整一轮（约 2.8s，优先 mp4，不支持则 webm）。</p>
       </Section>
 
-      <Section title="预设" hint={`${presets.length} 条`}>
+      <Section title="预设" tab="design" hint={`${presets.length} 条`}>
         <div className="btn-row">
           <input className="inp" placeholder="预设名称" value={presetName} onChange={(e) => setPresetName(e.target.value)} />
         </div>
@@ -614,6 +630,8 @@ export function RightPanel(props: {
           {presets.length === 0 ? <div className="empty">存一套配置，下次一键套用</div> : null}
         </div>
       </Section>
+      </div>
+      </TabCtx.Provider>
     </aside>
   );
 }

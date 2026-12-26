@@ -6,10 +6,11 @@ import { CellPicker } from './CellPicker';
 import { RightPanel } from './RightPanel';
 import { PreviewDialog } from './PreviewDialog';
 import { TypeDialog } from './TypeDialog';
+import { NumPanel } from './NumPanel';
 import { flatsToDxf } from '../io/dxf';
 import { download, fromProject, toProject } from '../io/project';
 
-const SHORTCUTS = '拖绿/蓝/红箭头阵列复制 · 拖琥珀角点拉伸行列 · 拖电芯移动 · 滚轮缩放 · 右键平移 · Del 删除 · Ctrl+Z 撤销 · W 接线模式';
+const SHORTCUTS = '拖箭头阵列 · 拖角点拉伸 · 滚轮缩放 · 右键平移 · Del 删除 · Ctrl+Z 撤销 · W 接线';
 
 const DOC_KEY = 'packforge.doc.v3';
 
@@ -40,6 +41,10 @@ export function App(): React.ReactElement {
   const [toast, setToast] = React.useState('');
   const dragType = React.useRef<string | null>(null);
   const lastHint = React.useRef('');
+  const [keysOpen, setKeysOpen] = React.useState(false);
+  const [more, setMore] = React.useState(false);
+  const viewRef = React.useRef<'iso' | 'front' | 'top' | 'right'>('iso');
+  const [savedAt, setSavedAt] = React.useState<number | null>(null);
 
   const say = React.useCallback((s: string) => {
     setToast(s);
@@ -232,6 +237,7 @@ export function App(): React.ReactElement {
 
   const onSave = (): void => {
     download(`${doc.name || 'pack'}.packproj.json`, toProject(doc), 'application/json');
+    setSavedAt(Date.now());
     say('项目已保存到本地');
   };
 
@@ -325,13 +331,35 @@ export function App(): React.ReactElement {
     }, 30);
   };
 
+  const cm = (v: number): string => String(Number((v / 10).toFixed(1)));
+  const cycleView = (d: number): void => {
+    const list = ['iso', 'front', 'top', 'right'] as const;
+    const cur = list.indexOf(viewRef.current);
+    const next = list[(cur + d + list.length) % list.length];
+    viewRef.current = next;
+    vpRef.current?.setView(next);
+  };
+  const kb = () => {
+    const t = savedAt ? new Date(savedAt) : null;
+    const hm = t ? `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}` : '';
+    return hm ? `已保存 ${hm}` : '未保存';
+  };
+  const viewBtns = [
+    { k: 'iso', label: '等轴' },
+    { k: 'front', label: '前' },
+    { k: 'top', label: '顶' },
+    { k: 'right', label: '右' },
+  ] as const;
+
   return (
     <div className={`app${immersive ? ' immersive' : ''}`}>
       <header className="top">
         <div className="brand">
           <span className="logo" />
-          <b>PACKFORGE</b>
-          <em>电池包结构设计</em>
+          <span className="brand-txt">
+            <b>PACKFORGE</b>
+            <em>电池包结构设计 · v0.9</em>
+          </span>
         </div>
         <input
           className="title-inp"
@@ -341,15 +369,18 @@ export function App(): React.ReactElement {
         />
         <div className="spacer" />
         <div className="tb-group">
-          <button type="button" className="tb" disabled={past === 0} onClick={undo}>撤销</button>
-          <button type="button" className="tb" disabled={future === 0} onClick={redo}>重做</button>
+          <button type="button" className="ti" title="撤销（Ctrl+Z）" disabled={past === 0} onClick={undo}>↶</button>
+          <button type="button" className="ti" title="重做（Ctrl+Shift+Z）" disabled={future === 0} onClick={redo}>↷</button>
         </div>
         <div className="tb-group">
-          <button type="button" className="tb" onClick={() => vpRef.current?.setView('iso')}>等轴</button>
-          <button type="button" className="tb" onClick={() => vpRef.current?.setView('front')}>前</button>
-          <button type="button" className="tb" onClick={() => vpRef.current?.setView('top')}>顶</button>
-          <button type="button" className="tb" onClick={() => vpRef.current?.setView('right')}>右</button>
-          <button type="button" className="tb" onClick={() => vpRef.current?.fitView()}>适合</button>
+          {viewBtns.map((v) => (
+            <button key={v.k} type="button" className="tb" title={`${v.label}视图`} onClick={() => vpRef.current?.setView(v.k)}>
+              {v.label}
+            </button>
+          ))}
+          <button type="button" className="tb" title="缩放到适合（F）" onClick={() => vpRef.current?.fitView()}>适配</button>
+        </div>
+        <div className="tb-group">
           <button
             type="button"
             className={wallBox ? 'tb on' : 'tb'}
@@ -373,14 +404,16 @@ export function App(): React.ReactElement {
           >标注</button>
         </div>
         <div className="tb-group">
-          <button type="button" className="tb" onClick={onShot}>截图</button>
-          <button type="button" className="tb" onClick={() => fileRef.current?.click()}>打开</button>
-          <button type="button" className="tb" onClick={onSave}>保存</button>
-          <button type="button" className="tb" onClick={() => { if (window.confirm('新建将清空当前编辑，确定？')) useStore.getState().loadDemo(); }}>新建</button>
-          <button type="button" className={`tb${mode === 'wire' ? ' on' : ''}`} onClick={() => useStore.getState().setMode(mode === 'wire' ? 'select' : 'wire')}>
+          <button type="button" className="tb" title="截图当前视图" onClick={onShot}>截图</button>
+          <button type="button" className="tb" title="打开本地工程（.json）" onClick={() => fileRef.current?.click()}>打开</button>
+          <button type="button" className="tb" title="保存工程到本地" onClick={onSave}>保存</button>
+          <button type="button" className="tb narrow-hide" title="新建（清空当前编辑）" onClick={() => { if (window.confirm('新建将清空当前编辑，确定？')) useStore.getState().loadDemo(); }}>新建</button>
+        </div>
+        <div className="tb-group">
+          <button type="button" className={`tb${mode === 'wire' ? ' on' : ''}`} title="接线模式（W）" onClick={() => useStore.getState().setMode(mode === 'wire' ? 'select' : 'wire')}>
             {mode === 'wire' ? '接线中' : '接线'}
           </button>
-          <button type="button" className="tb" onClick={() => refFileRef.current?.click()}>参考件</button>
+          <button type="button" className="tb narrow-hide" title="导入 STEP / STL / GLB 参考件" onClick={() => refFileRef.current?.click()}>参考件</button>
           {refInfo ? (
             <span className="ref-chip">
               <em title={refInfo.name}>{refInfo.name}</em>
@@ -399,9 +432,28 @@ export function App(): React.ReactElement {
               <button type="button" onClick={() => { vpRef.current?.clearReference(); setRefInfo(null); }}>移除</button>
             </span>
           ) : null}
-          <button type="button" className="tb acc" onClick={() => setImmersive((v) => !v)}>
-            {immersive ? '退出沉浸' : '沉浸'}
+          <button type="button" className="tb acc" title="隐藏所有面板，只看模型" onClick={() => setImmersive((v) => !v)}>
+            {immersive ? '退出' : '沉浸'}
           </button>
+          <button type="button" className="tb more-btn" title="更多" onClick={() => setMore((v) => !v)}>⋯</button>
+          {more ? (
+            <div className="more-pop">
+              <button
+                type="button"
+                onClick={() => {
+                  setMore(false);
+                  if (window.confirm('新建将清空当前编辑，确定？')) useStore.getState().loadDemo();
+                }}
+              >新建项目</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMore(false);
+                  refFileRef.current?.click();
+                }}
+              >导入参考件</button>
+            </div>
+          ) : null}
         </div>
         <input
           ref={refFileRef}
@@ -457,16 +509,61 @@ export function App(): React.ReactElement {
             useStore.getState().select(ids);
           }}
         />
-        <div className="hintbar">
-          <span className="dot" style={{ background: mode === 'wire' ? '#ffb057' : '#37e08a' }} />
-          <span>{hint || SHORTCUTS}</span>
+        <NumPanel
+          count={der.elec.cellCount}
+          onLocate={(no) => {
+            for (const pd of der.packs) {
+              const c = pd.pack.cells.find((x) => x.no === no);
+              if (!c) continue;
+              useStore.getState().select([c.id]);
+              vpRef.current?.focusCells([c.id]);
+              return;
+            }
+            setToast(`没有编号 ${no} 的电芯`);
+          }}
+        />
+        <div className="view-nav">
+          <button type="button" title="上一视角" onClick={() => cycleView(-1)}>‹</button>
+          <button type="button" title="下一视角" onClick={() => cycleView(1)}>›</button>
         </div>
-        <div className="badge">
-          {der.elec.cellCount} 颗电芯 · {der.packs.length} 包
-          {selection.length > 0 ? ` · 已选 ${selection.length}` : ''}
+        <div className={`keys${keysOpen ? ' open' : ''}`}>
+          <button type="button" className="keys-tg" onClick={() => setKeysOpen((v) => !v)} title="操作提示">
+            {keysOpen ? '×' : '?'}
+          </button>
+          {keysOpen ? (
+            <div className="keys-box">
+              <div className="kb-row"><span>旋转 / 平移 / 缩放</span><i>左键 · 右键 · 滚轮</i></div>
+              <div className="kb-row"><span>选中 / 多选</span><i>单击 · Ctrl 单击</i></div>
+              <div className="kb-row"><span>框选</span><i>Ctrl + 空白拖拽</i></div>
+              <div className="kb-row"><span>移动电芯</span><i>拖拽</i></div>
+              <div className="kb-row"><span>升降</span><i>Shift + 拖拽</i></div>
+              <div className="kb-row"><span>阵列复制</span><i>拖绿 / 蓝 / 红箭头</i></div>
+              <div className="kb-row"><span>复制 / 删除</span><i>Ctrl+D · Del</i></div>
+              <div className="kb-row"><span>适配视图</span><i>F</i></div>
+              <div className="kb-row"><span>接线模式</span><i>W</i></div>
+            </div>
+          ) : null}
         </div>
         {toast ? <div className="toast">{toast}</div> : null}
       </main>
+
+      <footer className="statusbar">
+        <span className="dot" style={{ background: mode === 'wire' ? '#ffb057' : '#37e08a' }} />
+        <span className="st-hint">{hint || SHORTCUTS}</span>
+        <span className="spacer" />
+        {selection.length > 0 ? <span className="st-chip on">已选 {selection.length}</span> : null}
+        <span className={der.collisions.length > 0 ? 'st-chip bad' : 'st-chip ok'}>
+          {der.collisions.length > 0 ? `${der.collisions.length} 处干涉` : '无干涉'}
+        </span>
+        <span className="st-sep" />
+        <span>{kb()}</span>
+        <span className="st-sep" />
+        <span><b>{der.elec.cellCount}</b> 节</span>
+        <span className="st-sep" />
+        <span>{cm(der.size.x)}×{cm(der.size.y)}×{cm(der.size.z)} cm</span>
+        <span className="st-sep" />
+        <span><b>{der.elec.energyKwh}</b> kWh</span>
+      </footer>
 
       {preview ? (
         <PreviewDialog
