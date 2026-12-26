@@ -10,6 +10,9 @@ import { NumPanel } from './NumPanel';
 import { ImportDialog } from './ImportDialog';
 import { ExportDialog, type ExportKind } from './ExportDialog';
 import { NewDocDialog } from './NewDocDialog';
+import { QuoteDialog } from './QuoteDialog';
+import { buildQuote, quoteTotals, toQuoteLines } from '../io/quote';
+import { loadPrices, priceKey, priceSheet } from '../io/priceStore';
 import { saveRef, loadRef, clearRef } from '../io/refStore';
 import { bomToCsv } from '../domain/bom';
 import { flatsToDxf } from '../io/dxf';
@@ -86,6 +89,7 @@ export function App(): React.ReactElement {
   const [more, setMore] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
   const [exportOpen, setExportOpen] = React.useState(false);
+  const [quoteOpen, setQuoteOpen] = React.useState(false);
   const viewRef = React.useRef<'iso' | 'front' | 'top' | 'bottom' | 'right'>('iso');
   const [savedAt, setSavedAt] = React.useState<number | null>(null);
   /** 从分享链接进来的方案（等用户点「打开」） */
@@ -573,6 +577,13 @@ export function App(): React.ReactElement {
       return;
     }
     const pd = der.active;
+    // 报价单：只带当前价格本算出来的那张，缺价的行在单子上标「待询价」
+    let quoteHtml: string | null = null;
+    try {
+      quoteHtml = der.bom.length > 0 ? buildQuote(quoteInputOf()) : null;
+    } catch {
+      quoteHtml = null;
+    }
     // 装配 STEP 一起塞进包里；超过 24MB 就跳过（说明.txt 会注明），免得 ZIP 打不开
     let stepText: string | null = null;
     try {
@@ -601,6 +612,7 @@ export function App(): React.ReactElement {
       wiringSvg: wiringSvgOf(),
       parts: parts.map((p) => ({ name: p.name, data: geomToStl(p.geom) })),
       step: stepText,
+      quoteHtml,
       bomCsv: bomToCsv(der.bom),
       projectJson: toProject(doc),
       checks: reportChecks(),
@@ -620,6 +632,55 @@ export function App(): React.ReactElement {
   };
 
   /** 装配 STEP：每件一个 PRODUCT，丢进 SolidWorks / Fusion 就能量尺寸、做装配 */
+  /** 报价单数据：BOM + 本机价格本（不填价的行按 0 计，单子上标「待询价」） */
+  const quoteInputOf = (): Parameters<typeof buildQuote>[0] => {
+    const pd = der.active;
+    let prefs: { company: string; customer: string; qty: number; labor: number; scrapRate: number; marginRate: number; taxRate: number; validDays: number; note: string } = {
+      company: '',
+      customer: '',
+      qty: 1,
+      labor: 0,
+      scrapRate: 3,
+      marginRate: 25,
+      taxRate: 0,
+      validDays: 15,
+      note: '',
+    };
+    try {
+      const raw = localStorage.getItem('packforge.quote.v1');
+      if (raw) prefs = { ...prefs, ...(JSON.parse(raw) as Partial<typeof prefs>) };
+    } catch {
+      /* 用默认值 */
+    }
+    return {
+      project: doc.name || '未命名项目',
+      packName: pd.pack.name || '电池包 A',
+      at: new Date().toLocaleString('zh-CN', { hour12: false }),
+      quoteNo: `PQ-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`,
+      ...prefs,
+      lines: toQuoteLines(der.bom, loadPrices(), priceKey),
+      meta: {
+        series: pd.elec.series,
+        parallel: pd.elec.parallel,
+        cellCount: pd.elec.cellCount,
+        voltage: pd.elec.voltage,
+        capacityAh: pd.elec.capacityAh,
+        energyKwh: pd.elec.energyKwh,
+        size: [der.size.x, der.size.y, der.size.z],
+        weightKg: pd.elec.weightKg,
+      },
+    };
+  };
+
+  /** 报价单：打开弹窗填价（导出面板「报价单 .html」走这里） */
+  const onExportQuote = (): void => {
+    if (der.bom.length === 0) {
+      say('还没有物料，先排几颗电芯');
+      return;
+    }
+    setQuoteOpen(true);
+  };
+
   const onExportStep = (): void => {
     const vp = vpRef.current;
     if (!vp) {
@@ -645,6 +706,7 @@ export function App(): React.ReactElement {
   };
 
   const onExport = (kind: ExportKind): void | Promise<void> => {
+    setExportOpen(false); // 点哪一项都先把面板收掉，免得新弹窗被压在下面
     if (kind === 'kit') onExportKit();
     else if (kind === 'wiring') onExportWiring();
     else if (kind === 'json') onSave();
@@ -652,6 +714,7 @@ export function App(): React.ReactElement {
     else if (kind === 'dxf') onExportDxf();
     else if (kind === 'bom') onExportBom();
     else if (kind === 'step') onExportStep();
+    else if (kind === 'quote') onExportQuote();
     else if (kind === 'parts') onExportParts();
     else if (kind === 'report') onExportReport();
   };
@@ -871,11 +934,12 @@ export function App(): React.ReactElement {
       { id: 'f-step', group: '文件', title: '导出装配 STEP（SolidWorks / Fusion 能开）', kw: 'step cad sw 客户 模型', run: onExportStep },
       { id: 'f-wiring', group: '文件', title: '接线示意图（编号+极性+铜排）', kw: 'svG 工位 装配', run: onExportWiring },
       { id: 'f-report', group: '文件', title: '工程报告（A4，打印即 PDF）', run: onExportReport },
+      { id: 'f-quote', group: '文件', title: '报价单（填单价 → 成本/毛利/总价）', kw: 'quote 报价 价格 成本 毛利 客户', run: onExportQuote },
       { id: 'f-json', group: '文件', title: '保存工程 .json 到本地', run: onSave },
       { id: 'f-proj', group: '文件', title: '工程库（本机多方案）', kw: '存档 切换 我的工程', run: () => setProjOpen(true) },
       { id: 'c-insp', group: '检查', title: '体检（全部检查项）', kw: '自检 干涉 余量 压降', run: () => setInspOpen(true) },
     ];
-  }, [undo, redo, deleteSelected, onExportKit, onExportWiring, onExportReport, onExportStep, onSave, onShare]);
+  }, [undo, redo, deleteSelected, onExportKit, onExportWiring, onExportReport, onExportStep, onExportQuote, onSave, onShare]);
 
   const viewBtns = [
     { k: 'iso', label: '等轴' },
@@ -1430,6 +1494,30 @@ export function App(): React.ReactElement {
           }}
           onSaved={(id) => setProjId(id)}
           onSay={say}
+        />
+      ) : null}
+
+      {quoteOpen ? (
+        <QuoteDialog
+          bom={der.bom}
+          meta={{
+            project: doc.name || '未命名项目',
+            packName: der.active.pack.name || '电池包 A',
+            series: der.active.elec.series,
+            parallel: der.active.elec.parallel,
+            cellCount: der.active.elec.cellCount,
+            voltage: der.active.elec.voltage,
+            capacityAh: der.active.elec.capacityAh,
+            energyKwh: der.active.elec.energyKwh,
+            size: [der.size.x, der.size.y, der.size.z],
+            weightKg: der.active.elec.weightKg,
+          }}
+          onClose={() => setQuoteOpen(false)}
+          onToast={say}
+          onExport={(html) => {
+            download(`${doc.name || 'pack'}-报价单.html`, html, 'text/html');
+            say('报价单已导出：浏览器打开 → 打印 → 另存为 PDF');
+          }}
         />
       ) : null}
 

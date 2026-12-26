@@ -23,6 +23,8 @@ import { flatToDxf, flatsToDxf } from '../../io/dxf';
 import { fromProject, toProject } from '../../io/project';
 import { cellSig } from '../../geo/cellMesh';
 import { alignScale, rotatedSize } from '../refAlign';
+import { loadPrices, priceKey, priceSheet, rememberPrice, sanitizePrices } from '../../io/priceStore';
+import { buildQuote, quoteTotals, toQuoteLines, type QuoteInput } from '../../io/quote';
 import { buildReport, worstClearance, type ReportMeta } from '../../io/report';
 import { bestGrid } from '../layoutFit';
 import { uniqueName } from '../../io/projectStore';
@@ -1580,5 +1582,121 @@ describe('v3.7 STEP 写出', () => {
       },
     ]);
     expect(a.length).toBe(b.length);
+  });
+});
+
+describe('v3.8 报价单', () => {
+  const cell = { item: '电芯', spec: 'CATL LF280K 280Ah 3.2V', qty: 12, unit: '颗' };
+  const cellLong = { item: '电芯', spec: 'CATL LF280K 280Ah 3.2V 8000次', qty: 4, unit: '颗' };
+  const shell = { item: '铝板 5052', spec: '2.0mm 1.42㎡', qty: 1, unit: '张' };
+  const shellBig = { item: '铝板 5052', spec: '2.0mm 2.10㎡', qty: 1, unit: '张' };
+  const bar = { item: '铜排', spec: '30×3 L=120', qty: 10, unit: '根' };
+
+  it('电芯按品牌+型号建键，不受容量/寿命后缀影响', () => {
+    expect(priceKey(cell)).toBe('电芯|CATL LF280K');
+    expect(priceKey(cellLong)).toBe(priceKey(cell));
+    // 钣金只按物料名 + 单位，面积变了还是同一档价
+    expect(priceKey(shell)).toBe('铝板 5052|张');
+    expect(priceKey(shellBig)).toBe(priceKey(shell));
+    expect(priceKey(bar)).toBe('铜排|根');
+  });
+
+  it('价格本只认合法条目，按时间倒序，超额截断', () => {
+    const list = sanitizePrices([
+      { key: 'a', unit: 1, at: 1 },
+      { key: 'b', unit: -5, at: 9 },
+      { nope: true },
+      { key: '', unit: 3 },
+      { key: 'c', unit: 7, at: 5, vendor: 'X' },
+    ]);
+    expect(list.map((x) => x.key)).toEqual(['b', 'c', 'a']);
+    expect(list[0].unit).toBe(0);
+    expect(sanitizePrices(null)).toEqual([]);
+  });
+
+  it('价格本可存取并按同键覆盖', () => {
+    const mem = new Map<string, string>();
+    const store = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => void mem.set(k, v),
+    };
+    rememberPrice({ key: '铜排|根', unit: 12, at: 1 }, store);
+    const after = rememberPrice({ key: '铜排|根', unit: 15, at: 2 }, store);
+    expect(after).toHaveLength(1);
+    expect(after[0].unit).toBe(15);
+    expect(loadPrices(store)[0].unit).toBe(15);
+  });
+
+  it('算术：材料 + 损耗 + 工时 = 成本，再加毛利、乘套数与税率', () => {
+    const q = {
+      project: 'p',
+      packName: 'A',
+      at: '2026-12-26',
+      quoteNo: 'PQ-1',
+      company: '',
+      customer: '',
+      validDays: 15,
+      qty: 10,
+      labor: 200,
+      scrapRate: 3,
+      marginRate: 25,
+      taxRate: 13,
+      note: '',
+      lines: toQuoteLines([{ ...cell, qty: 10 }], [{ key: '电芯|CATL LF280K', unit: 100 }], priceKey),
+      meta: {
+        series: 1, parallel: 1, cellCount: 10, voltage: 3.2, capacityAh: 280, energyKwh: 8.96,
+        size: [100, 200, 300] as [number, number, number], weightKg: 50,
+      },
+    } satisfies QuoteInput;
+    const t = quoteTotals(q);
+    expect(t.material).toBe(1000);
+    expect(t.scrap).toBe(30);
+    expect(t.labor).toBe(200);
+    expect(t.cost).toBe(1230);
+    expect(t.margin).toBe(307.5);
+    expect(t.unitPrice).toBe(1537.5);
+    expect(t.total).toBe(15375);
+    expect(t.totalWithTax).toBe(17373.75);
+    expect(t.pending).toBe(0);
+  });
+
+  it('没填价的行算待询价，不计进合计，且单子上明写', () => {
+    const lines = toQuoteLines([cell, bar], [], priceKey);
+    expect(lines.every((l) => l.pending && l.amount === 0)).toBe(true);
+    const html = buildQuote({
+      project: '储能 100kWh',
+      packName: '电池包 A',
+      at: '2026-12-26 10:00',
+      quoteNo: 'PQ-20261226-1000',
+      company: '洛阳九立米科技有限公司',
+      customer: '某某新能源',
+      validDays: 15,
+      qty: 2,
+      labor: 0,
+      scrapRate: 3,
+      marginRate: 25,
+      taxRate: 0,
+      note: '含运费',
+      lines,
+      meta: {
+        series: 16, parallel: 1, cellCount: 16, voltage: 51.2, capacityAh: 280, energyKwh: 14.34,
+        size: [340, 288, 584] as [number, number, number], weightKg: 96,
+      },
+    });
+    expect(html).toContain('待询价');
+    expect(html).toContain('PQ-20261226-1000');
+    expect(html).toContain('某某新能源');
+    expect(html).toContain('有 2 行未填单价');
+    // 不编假数字：没有 NaN / undefined 漏出来
+    expect(html).not.toContain('NaN');
+    expect(html).not.toContain('undefined');
+  });
+
+  it('priceSheet 标出已填/未填并算小计', () => {
+    const sheet = priceSheet([cell, bar], [{ key: '电芯|CATL LF280K', unit: 100, at: 1 }]);
+    expect(sheet[0].filled).toBe(true);
+    expect(sheet[0].amount).toBe(1200);
+    expect(sheet[1].filled).toBe(false);
+    expect(sheet[1].amount).toBe(0);
   });
 });

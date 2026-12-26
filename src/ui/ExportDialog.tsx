@@ -75,6 +75,7 @@ export function ExportDialog(props: {
     { k: 'link', title: '分享链接（复制即发）', sub: '整个方案压进网址，微信/飞书发一条，对方打开就是这套方案' },
     { k: 'dxf', title: '展开图 .dxf', sub: '箱体折弯展开 + 电芯参考线，给钣金/激光' },
     { k: 'bom', title: 'BOM .csv', sub: '电芯 / 汇流排 / 结构件清单' },
+    { k: 'quote', title: '报价单 .html', sub: '逐行填单价 → 成本 / 毛利 / 总价，A4 打印即 PDF 发客户' },
     {
       k: 'step',
       title: '装配 .step',
