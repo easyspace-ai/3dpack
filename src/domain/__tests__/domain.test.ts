@@ -23,6 +23,7 @@ import { fromProject, toProject } from '../../io/project';
 import { cellSig } from '../../geo/cellMesh';
 import { alignScale, rotatedSize } from '../refAlign';
 import { buildReport, worstClearance, type ReportMeta } from '../../io/report';
+import { bestGrid } from '../layoutFit';
 
 function first(doc: ReturnType<typeof createDoc>) {
   const pack = activePack(doc);
@@ -1109,5 +1110,42 @@ describe('工程报告（v2.4）', () => {
     const html = buildReport({ ...meta, bom: [], checks: [] });
     expect(html).toContain('暂无物料');
     expect(html).toContain('暂无校验项');
+  });
+});
+
+
+describe('按串并自动排布（v2.6）', () => {
+  // LF280K：71.5×173.9×207.2，间隙 3 → 列节距 74.5、行节距 176.9
+  const px = 74.5;
+  const pz = 176.9;
+
+  it('12 芯在 340×580 仓里排成 4 列 × 3 行，恰好铺满无空格', () => {
+    const g = bestGrid(12, px, pz, 340, 580);
+    expect(g.cols * g.rows).toBe(12);
+    expect(g.exact).toBe(true);
+    expect(g.fits).toBe(true);
+    expect(g.usedW).toBeCloseTo(g.cols * px, 3);
+  });
+
+  it('32 芯（16S2P）在 340×580 里装不下 2 行 → 选能装下的列数或诚实报 fits=false', () => {
+    const g = bestGrid(32, px, pz, 340, 580);
+    // 仓深 580 最多 3 行（3×176.9=530.7），宽 340 最多 4 列（298）；4×8=32 → 8 行放不下
+    expect(g.rows * pz <= 580 + 0.01 || g.fits === false).toBe(true);
+    expect(g.cols * g.rows).toBeGreaterThanOrEqual(32);
+  });
+
+  it('100 芯大包：宁可多一格也不选长条形', () => {
+    const g = bestGrid(100, px, pz, 340, 580);
+    expect(g.cols * g.rows).toBeGreaterThanOrEqual(100);
+    // 长条 1×100 会被形状项罚掉
+    expect(g.cols).toBeGreaterThan(1);
+  });
+
+  it('单芯与非法输入不崩', () => {
+    const g = bestGrid(1, px, pz, 340, 580);
+    expect([g.cols, g.rows]).toEqual([1, 1]);
+    const bad = bestGrid(0, 0, 0, 0, 0);
+    expect(bad.cols).toBeGreaterThanOrEqual(1);
+    expect(bad.rows).toBeGreaterThanOrEqual(1);
   });
 });

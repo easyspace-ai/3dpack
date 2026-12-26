@@ -1758,3 +1758,33 @@ DXF 给钣金、纸样给裁剪、ZIP 给切片 —— 但对接客户 / 内部�
 | `Network.emulateNetworkConditions offline=true` 后 reload | 页面正常渲染，HUD `12S1P 38.4V 280Ah 10.75kWh`，`window.__errs` 为空 |
 - 截图：`docs/shots/ui-v25-pwa-offline.png`（断网状态条显示「离线可用」）。
 - 坑：manifest 里 maskable 图标一开始写成 `image/svg+xml` 却指向 png，改成 `image/png`；否则部分浏览器判定图标无效、不弹安装。
+
+## 41. v2.6：按串并自动排布
+
+### 41.1 缺口
+以前想改配置只有两条路：改「并数 P」（只改电气，不动物理阵列，P=2 时电芯数还是那么多，串数自动减半）或改「阵列 N×M」（要自己算行列，还要盯着余量别越界）。车间真正的问法是"**我要 16S2P，你帮我排好**"，原来得试半天。
+
+### 41.2 选阵列的判据
+`src/domain/layoutFit.ts` 的 `bestGrid(count, pitchX, pitchZ, availX, availZ)` 枚举 `cols = 1..count`、`rows = ceil(count/cols)`，对每个组合打分：
+- `over`：超出可用内腔的比例，×100 重罚（所以"装不下"只在无解时出现）；
+- `holes = cols×rows − count`：空格数 ×1.5（优先恰好铺满）；
+- `ratio = |ln((usedW/usedD) / (availX/availZ))|`：阵列长宽比偏离内腔比例的程度。
+取分数最小者，返回 `{cols, rows, exact, usedW, usedD, fits}`。
+
+### 41.3 store 动作 `arrangeTo(series, parallel)`
+1. `count = S × P`，取当前节距 `pitch(type, gap)`、可用内腔（外壳启用时扣两侧壁厚）；
+2. `bestGrid` 出最优 cols×rows → `relayout()` 重建满格阵列；
+3. 若 `cols×rows > count`，按编号顺序裁掉尾部多余电芯（`centerPack` + `renumber`）；
+4. 写 `p.parallel = P`（串数由 `count/P` 反推，进行自动翻转）；
+5. `refit(d)`：装不下时按现有逻辑扩箱。toast 报「阵列 4×8（按需扩箱）」。
+
+### 41.4 UI
+「电池组」段「并数 P」下面一行 `串并 [S] S [P] P [排 N 芯]`（`0` 表示跟随当前实际值，不预填脏数据）。缩回原箱用既有的「箱体贴合电芯包」（`autoFit`）——`refit` 只扩不缩是有意的，避免把手工调过的腔体尺寸冲掉。
+
+### 41.5 实测
+| 操作 | 结果 |
+| --- | --- |
+| 12S1P → 16S2P | 电芯 32 颗、`16S2P 51.2V 560Ah 28.67kWh`，阵列 8×4，包体 `593×207×705`，干涉通过 |
+| 再排回 12S1P | 回到 `12S1P 38.4V 280Ah 10.75kWh`，包体 `295×207×528`，电芯与铜排布局与初始一致（外壳需手动「箱体贴合」缩回） |
+- `vitest` +4 → **83 passed**（12 芯恰好铺满、32 芯装不下不硬塞、100 芯不选长条、单芯/非法输入不崩）。
+- 截图：`docs/shots/ui-v26-arrange.png`（16S2P 排布完成）。

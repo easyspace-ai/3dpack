@@ -61,6 +61,9 @@ export function RightPanel(props: {
   onClose?: () => void;
 }): React.ReactElement {
   const { der } = props;
+  /** 「按串并排布」输入（0 = 跟随当前实际值） */
+  const [tS, setTS] = React.useState(0);
+  const [tP, setTP] = React.useState(0);
   const doc = useStore((s) => s.doc);
   const selected = useStore((s) => s.selected);
   const presets = useStore((s) => s.presets);
@@ -184,6 +187,35 @@ export function RightPanel(props: {
         <Num label="电芯间隙" value={pack.gap} min={0} max={40} unit="mm" onChange={(v) => st.setGap(v)} />
         <Num label="并数 P" value={pack.parallel} min={1} max={8} unit="P" onChange={(v) => st.setParallel(v)} />
         <p className="tip">极性按 P 自动翻转：1P 一颗一翻，2P 两颗一翻（双并后串）。</p>
+        <div className="auto-arr">
+          <span className="aa-k">串并</span>
+          <input
+            className="aa-in"
+            type="number"
+            min={1}
+            max={200}
+            value={tS || der.elec.series || 1}
+            onChange={(e) => setTS(Math.max(1, Number(e.target.value) || 1))}
+          />
+          <em>S</em>
+          <input
+            className="aa-in"
+            type="number"
+            min={1}
+            max={8}
+            value={tP || pack.parallel || 1}
+            onChange={(e) => setTP(Math.max(1, Number(e.target.value) || 1))}
+          />
+          <em>P</em>
+          <button
+            type="button"
+            className="aa-go"
+            onClick={() => st.arrangeTo(tS || der.elec.series || 1, tP || pack.parallel || 1)}
+          >
+            排 {(tS || der.elec.series || 1) * (tP || pack.parallel || 1)} 芯
+          </button>
+        </div>
+        <p className="tip">「按串并排布」按电芯数在仓内选最省空间的阵列（装不下会顺手扩箱），再按 P 重排极性编号。</p>
         <Toggle
           label="极柱同侧"
           checked={!!pack.poleSame}

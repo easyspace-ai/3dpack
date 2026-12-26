@@ -229,6 +229,24 @@ button { cursor: pointer; }
 .ref-rm-ico { display: none; }
 
 /* 参考件对位弹层（fixed：顶栏 overflow hidden，不能挂在 chip 内定位） */
+
+/* 按串并自动排布 */
+.auto-arr {
+  display: flex; align-items: center; gap: 4px; margin: 6px 0 2px;
+  padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; background: #0e131a;
+}
+.aa-k { flex: none; color: var(--t3); font-size: 10.5px; }
+.auto-arr em { font-style: normal; color: var(--t4); font-size: 10px; }
+.aa-in {
+  width: 34px; height: 20px; padding: 0 2px; text-align: center;
+  background: #0b1016; border: 1px solid var(--line); border-radius: 4px;
+  font-size: 10.5px; color: var(--t1); font-variant-numeric: tabular-nums;
+}
+.aa-go {
+  margin-left: auto; height: 20px; padding: 0 7px; border-radius: 4px; font-size: 10.5px; white-space: nowrap;
+  background: rgba(74, 158, 255, 0.14); border: 1px solid rgba(74, 158, 255, 0.5); color: #9dc6ff;
+}
+.aa-go:hover { background: rgba(74, 158, 255, 0.24); color: #cfe2ff; }
 .st-chip.off { color: #ffcf8a; border-color: rgba(255, 176, 87, 0.45); background: rgba(255, 176, 87, 0.12); }
 .ref-chip .ref-align.on { color: var(--t1); border-color: rgba(74, 158, 255, 0.6); background: rgba(74, 158, 255, 0.14); }
 .ref-pop {

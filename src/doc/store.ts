@@ -7,6 +7,7 @@ import { autoFitEnclosure, fitCheck } from '../domain/enclosure';
 import { derive } from './derive';
 import { buildArrayCells, centerPack, newId, packBBox, pitch, renumber, unionBBox } from '../domain/layout';
 import { computeElec } from '../domain/electrical';
+import { bestGrid } from '../domain/layoutFit';
 import { defaultPart } from '../domain/parts';
 
 const clone = <T,>(v: T): T => structuredClone(v);
@@ -78,6 +79,8 @@ export interface Store {
   setTypeId: (id: string) => void;
   setGap: (v: number) => void;
   setParallel: (v: number) => void;
+  /** 按目标串并（S×P）自动算最优阵列并重排，装不下会顺手扩箱 */
+  arrangeTo: (series: number, parallel: number) => void;
   setBar: (patch: { w?: number; t?: number }) => void;
 
   // 电芯
@@ -537,6 +540,30 @@ export const useStore = create<Store>()(
       p.parallel = v;
       renumber(p, typeOf(d, p.typeId));
     }, `并数 P=${v}`),
+    arrangeTo: (series, parallel) => {
+      const S = Math.max(1, Math.round(series));
+      const P = Math.max(1, Math.round(parallel));
+      let extra = '';
+      get().commit((d) => {
+        const p = activePack(d);
+        const type = typeOf(d, p.typeId);
+        const count = S * P;
+        const { px, pz } = pitch(type, p.gap);
+        const wall = d.enclosure.shell.enabled ? d.enclosure.wall : 0;
+        const g = bestGrid(count, px, pz, d.enclosure.w - wall * 2, d.enclosure.d - wall * 2);
+        extra = ` · 阵列 ${g.cols}×${g.rows}${g.fits ? '' : '（按需扩箱）'}`;
+        relayout(p, type, g.cols, g.rows, p.gap);
+        // 多余格子裁掉，只留 count 颗（编号重排后按序号截断）
+        if (p.cells.length > count) {
+          p.cells = p.cells.slice(0, count);
+          p.size = [g.cols, g.rows];
+          centerPack(p, type);
+          renumber(p, type);
+        }
+        p.parallel = P;
+        refit(d);
+      }, `自动排布 ${S}S${P}P（${S * P} 芯）${extra}`);
+    },
     setBar: (patch) => get().commit((d) => {
       const p = activePack(d);
       if (patch.w !== undefined) p.barW = patch.w;
