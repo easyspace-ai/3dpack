@@ -1,5 +1,5 @@
 import type { Doc, Pack } from '../doc/types';
-import { createDoc, createEnclosure } from '../doc/defaults';
+import { createDoc, createEnclosure, normalizeType } from '../doc/defaults';
 
 export interface ProjectFile {
   app: 'packforge';
@@ -78,6 +78,7 @@ export function fromProject(text: string): Doc {
     throw new Error('不是有效的 PackForge 项目文件');
   }
   const doc = raw.version === 2 && Array.isArray(raw.packs) ? (raw as unknown as Doc) : migrate(raw);
+  doc.library = doc.library.map(normalizeType);
   if (!doc.packs || doc.packs.length === 0) throw new Error('项目文件里没有电池包');
   if (!doc.view) doc.view = { clip: 1, explode: 0, showNumbers: true, showBars: true };
   if (!Array.isArray(doc.enclosure.parts)) doc.enclosure.parts = [];

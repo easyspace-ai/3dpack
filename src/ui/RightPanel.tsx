@@ -6,7 +6,7 @@ import { activePack } from '../doc/defaults';
 import { bendAllowance, EXT_SIDE_LABEL, PANEL_LABEL } from '../domain/enclosure';
 import { PART_KINDS, PART_SPECS } from '../domain/parts';
 import { bomToCsv } from '../domain/bom';
-import { pitch } from '../domain/layout';
+import { pitch, termSizeOf } from '../domain/layout';
 import { download } from '../io/project';
 import { Button, Num, Row, Section, Sel, Slide, Toggle } from './fields';
 
@@ -45,6 +45,7 @@ export function RightPanel(props: {
   const pack = activePack(doc);
   const pd = der.active;
   const type = pd.type;
+  const eff = termSizeOf(type);
   const { cols, rows } = gridCount(der);
   const [presetName, setPresetName] = React.useState('');
   const [presetGroup, setPresetGroup] = React.useState('');
@@ -123,7 +124,13 @@ export function RightPanel(props: {
           <span>尺寸 宽×长×高</span>
           <b>{type.t}×{type.w}×{type.h} mm</b>
           <span>极柱</span>
-          <b>{type.termShape === 'square' ? '方形' : '圆形'} / 间距 {type.termGap}</b>
+          <b>
+            {type.termShape === 'square'
+              ? `方 ${eff.a}×${eff.b}`
+              : `圆 φ${eff.a}`}
+            {' / '}
+            {type.termLayout === 'both-ends' ? '一顶一底' : `同端 间距 ${type.termGap}`}
+          </b>
         </div>
         <Num label="电芯间隙" value={pack.gap} min={0} max={40} unit="mm" onChange={(v) => st.setGap(v)} />
         <Num label="并数 P" value={pack.parallel} min={1} max={8} unit="P" onChange={(v) => st.setParallel(v)} />

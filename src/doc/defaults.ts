@@ -14,6 +14,19 @@ export function activePack(doc: Doc): Pack {
   return packOf(doc, doc.activeId);
 }
 
+/** 型号向后兼容：补齐极柱尺寸 / 间距 / 布置方式，避免老存档极柱重合 */
+export function normalizeType(input: CellType): CellType {
+  const t = { ...input };
+  const form = t.form ?? 'prism';
+  const termShape = t.termShape ?? 'square';
+  const raw = Array.isArray(t.termSize) ? t.termSize : [];
+  const a = Number.isFinite(raw[0]) ? Number(raw[0]) : termShape === 'round' ? Math.max(6, t.w * 0.28) : 30;
+  const b = Number.isFinite(raw[1]) ? Number(raw[1]) : a;
+  const gapRaw = Number.isFinite(t.termGap) ? Number(t.termGap) : 0;
+  const gap = gapRaw > 0 ? gapRaw : form === 'cylinder' ? t.w * 0.6 : Math.max(30, t.w * 0.5);
+  return { ...t, form, termShape, termSize: [a, b], termGap: gap, termLayout: t.termLayout ?? 'same-end' };
+}
+
 export function defaultType(doc: Doc): CellType {
   return typeOf(doc, activePack(doc)?.typeId ?? '');
 }

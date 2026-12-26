@@ -51,8 +51,9 @@ const C = (
   volt,
   weight,
   termShape: 'round',
-  termSize: [Math.max(6, d * 0.34), Math.max(6, d * 0.34)],
-  termGap: 0,
+  termSize: [Math.max(6, d * 0.28), Math.max(6, d * 0.28)],
+  termGap: Math.max(10, d * 0.6),
+  termLayout: 'same-end',
   color: '#2452b8',
 });
 

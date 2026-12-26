@@ -4,13 +4,13 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type { Doc, Pack, PanelKey, PoleRef, Vec3 } from '../doc/types';
 import type { Derived, PackDerived } from '../doc/derive';
 import { createMaterials, C, type Mats } from '../geo/materials';
-import { buildCellGeometry, createNumberMesh, tileOf, type CellGeo, type NumberMesh } from '../geo/cellMesh';
+import { buildCellGeometry, cellSig, createNumberMesh, tileOf, type CellGeo, type NumberMesh } from '../geo/cellMesh';
 import { barGeometry, cellBoxEdges } from '../geo/bar';
 import { buildShell, panelPlate, panelDefs } from '../geo/shell';
 import { bays } from '../domain/enclosure';
 import { mergeAll, plateWithHoles } from '../geo/box';
 import { PART_SPECS } from '../domain/parts';
-import { cellFootprint, pitch } from '../domain/layout';
+import { cellFootprint, numberLift, numberShiftZ, pitch, termHalf } from '../domain/layout';
 
 export type GizmoDir = 'x+' | 'x-' | 'z+' | 'z-' | 'y+';
 
@@ -33,6 +33,7 @@ type Mode = 'idle' | 'orbit' | 'move' | 'array' | 'box' | 'wall' | 'corner' | 'b
 
 interface CellSet {
   typeId: string;
+  sig: string;
   geo: CellGeo;
   body: THREE.InstancedMesh;
   cap: THREE.InstancedMesh;
@@ -364,8 +365,10 @@ export class Viewport {
       }
     }
     for (const [id, p] of need) {
+      const type = p.type;
+      const sig = cellSig(type);
       const old = this.sets.get(id);
-      if (old && old.typeId === id) continue;
+      if (old && old.typeId === id && old.sig === sig) continue;
       if (old) {
         old.geo.body.dispose();
         old.geo.cap.dispose();
@@ -374,7 +377,6 @@ export class Viewport {
         this.packRoot.remove(old.body, old.cap, old.poles, old.hitP, old.hitN);
         if (old.nums.mesh) this.packRoot.remove(old.nums.mesh);
       }
-      const type = p.type;
       const capacity = Math.max(32, der.packs.filter((x) => x.type.id === id).reduce((s, x) => s + x.pack.cells.length, 0) + CELL_EXTRA);
       const geo = buildCellGeometry(type);
       const body = new THREE.InstancedMesh(geo.body, this.mats.cellBody, capacity);
@@ -387,7 +389,7 @@ export class Viewport {
       poles.castShadow = true;
       const nums = createNumberMesh(capacity);
       // 端子拾取体（不可见）
-      const half = type.form === 'cylinder' ? type.w * 0.3 : Math.max(20, type.w * 0.25);
+      const half = termHalf(type);
       const box = new THREE.BoxGeometry(Math.max(18, type.t * 0.6), 12, Math.max(18, type.w * 0.4));
       const hitP = new THREE.InstancedMesh(box, new THREE.MeshBasicMaterial({ visible: false }), capacity);
       const hitN = new THREE.InstancedMesh(box.clone(), new THREE.MeshBasicMaterial({ visible: false }), capacity);
@@ -406,6 +408,7 @@ export class Viewport {
       if (nums.mesh) this.packRoot.add(nums.mesh);
       this.sets.set(id, {
         typeId: id,
+        sig,
         geo,
         body,
         cap,
@@ -466,7 +469,9 @@ export class Viewport {
         set.cap.setMatrixAt(i, m);
         set.poles.setMatrixAt(i, m);
         // 端子拾取体位置（随电芯旋转/翻转）
-        const half = pd.type.form === 'cylinder' ? pd.type.w * 0.3 : Math.max(20, pd.type.w * 0.25);
+        const th = termHalf(pd.type);
+        // 一顶一底时两极柱在顶面投影重合，拾取点按型号码宽微微分开，便于点选
+        const half = th > 1 ? th : Math.max(4, pd.type.w * 0.16);
         const dir = c.flipped ? -1 : 1;
         const rot = ((c.rot ?? 0) * Math.PI) / 180;
         const dz = half * dir;
@@ -490,7 +495,7 @@ export class Viewport {
         const off = numOff.get(pd.type.id) ?? [];
         arr.push(
           new THREE.Matrix4().compose(
-            new THREE.Vector3(c.pos[0] + pd.pack.origin[0], c.pos[1] + pd.type.h + 0.9 + lift, c.pos[2] + pd.pack.origin[2]),
+            new THREE.Vector3(c.pos[0] + pd.pack.origin[0], c.pos[1] + pd.type.h + numberLift(pd.type) + lift, c.pos[2] + pd.pack.origin[2] + numberShiftZ(pd.type)),
             new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ((c.rot ?? 0) * Math.PI) / 180),
             new THREE.Vector3(set.numberSize, 1, set.numberSize),
           ),
@@ -1053,7 +1058,8 @@ export class Viewport {
     const lift = this.packLift(idx, pd.pack);
     const c = pd.pack.cells.find((x) => x.id === this.wireFrom!.cellId);
     if (!c) return;
-    const half = pd.type.form === 'cylinder' ? pd.type.w * 0.3 : Math.max(20, pd.type.w * 0.25);
+    const th0 = termHalf(pd.type);
+    const half = th0 > 1 ? th0 : Math.max(4, pd.type.w * 0.16);
     const dir = c.flipped ? -1 : 1;
     const rot = ((c.rot ?? 0) * Math.PI) / 180;
     const sgn = this.wireFrom.pole === '+' ? 1 : -1;

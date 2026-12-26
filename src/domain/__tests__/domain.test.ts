@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { activePack, createDoc, createPack, normalizePack, typeOf } from '../../doc/defaults';
+import { activePack, createDoc, createPack, normalizePack, normalizeType, typeOf } from '../../doc/defaults';
 import { derive } from '../../doc/derive';
-import { buildArrayCells, orderCells, pitch, renumber, packBBox, unionBBox } from '../layout';
+import { buildArrayCells, orderCells, pitch, renumber, packBBox, termHalf, termSizeOf, terminals, unionBBox } from '../layout';
 import { effectiveCutouts, defaultPart } from '../parts';
 import { buildTopology, checkTopology } from '../routing';
 import { aggregateElec, computeElec } from '../electrical';
@@ -10,6 +10,7 @@ import { checkCollisions } from '../collision';
 import { buildBom } from '../bom';
 import { flatToDxf, flatsToDxf } from '../../io/dxf';
 import { fromProject, toProject } from '../../io/project';
+import { cellSig } from '../../geo/cellMesh';
 
 function first(doc: ReturnType<typeof createDoc>) {
   const pack = activePack(doc);
@@ -548,5 +549,50 @@ describe('展开图电芯参考线', () => {
     // 越界量按最严重的那颗算（200 宽 vs 295 阵列 → 每侧 47.5）
     const maxOver = Math.max(...walls.map((c) => c.overlap));
     expect(maxOver).toBeGreaterThan(40);
+  });
+
+  it('圆柱极柱：尺寸可配、方向可切，几何随之变化', () => {
+    const cyl = normalizeType({
+      id: 'x', form: 'cylinder', brand: 't', model: 'c', t: 46, w: 46, h: 80,
+      capAh: 26, volt: 3.6, weight: 0.35, termShape: 'round',
+      termSize: [12, 12], termGap: 24, color: '#2452b8',
+    });
+    expect(termSizeOf(cyl)).toEqual({ a: 12, b: 12 });
+    expect(termHalf(cyl)).toBe(12);
+
+    // 同端并列：两极柱沿 Z 对称偏 ±12，都在顶面
+    const c = { id: 'c1', no: 1, pos: [0, 0, 0] as [number, number, number], flipped: false, rot: 0 as const };
+    const t1 = terminals(cyl, c);
+    expect(t1.plus[2]).toBeCloseTo(12, 5);
+    expect(t1.minus[2]).toBeCloseTo(-12, 5);
+    expect(t1.plus[1]).toBeCloseTo(80.4, 5);
+
+    // 一顶一底：中心相对，顶面投影重合（走线按顶面引出点）
+    const both = { ...cyl, termLayout: 'both-ends' as const };
+    const t2 = terminals(both, c);
+    expect(termHalf(both)).toBe(0);
+    expect(t2.plus[2]).toBeCloseTo(0, 5);
+    expect(t2.minus[2]).toBeCloseTo(0, 5);
+
+    // 极柱尺寸被夹到可用范围：同端时直径不超过本体的一半
+    const fat = { ...cyl, termSize: [40, 40] as [number, number] };
+    expect(termSizeOf(fat).a).toBeCloseTo(46 * 0.48, 3);
+    const fatBoth = { ...fat, termLayout: 'both-ends' as const };
+    expect(termSizeOf(fatBoth).a).toBeCloseTo(46 * 0.85, 3);
+
+    // 签名随极柱参数变化（触发视口重建）
+    expect(cellSig(cyl)).not.toBe(cellSig({ ...cyl, termSize: [16, 16] }));
+    expect(cellSig(cyl)).not.toBe(cellSig(both));
+  });
+
+  it('老存档里 termGap=0 的圆柱不会让两极柱重合', () => {
+    const legacy = normalizeType({
+      id: 'y', form: 'cylinder', brand: 't', model: 'c', t: 21.2, w: 21.2, h: 70,
+      capAh: 4.8, volt: 3.6, weight: 0.07, termShape: 'round',
+      termSize: [6, 6], termGap: 0, color: '#2452b8',
+    });
+    expect(legacy.termGap).toBeGreaterThan(0);
+    expect(termHalf(legacy)).toBeGreaterThan(4);
+    expect(legacy.termLayout).toBe('same-end');
   });
 });

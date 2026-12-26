@@ -40,8 +40,12 @@ export interface CellType {
   volt: number;
   weight: number; // kg
   termShape: 'square' | 'round';
+  /** 极柱尺寸：方形 = 长×宽；圆形 = 直径×直径（mm） */
   termSize: [number, number];
+  /** 极柱间距（两极柱中心距，mm）；一顶一底时忽略 */
   termGap: number;
+  /** 极柱布置：same-end 同端并列（默认）/ both-ends 一顶一底（圆柱、软包常见） */
+  termLayout?: 'same-end' | 'both-ends';
   color: string;
   builtin?: boolean;
   note?: string;

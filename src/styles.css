@@ -537,3 +537,14 @@ button, input, select { font: inherit; color: inherit; }
 .colli-row:hover { border-color: #c8584a; color: #ffd9cf; background: #1a1416; }
 .colli-row b { color: #ff8b74; font-weight: 600; flex: none; }
 .colli-more { font-size: 10px; color: #7f96ad; padding: 2px 4px; }
+
+/* 型号弹窗：极柱分组标题与只读说明 */
+.dlg-sub {
+  margin: 10px 0 4px;
+  font-size: 11px;
+  letter-spacing: .08em;
+  color: var(--dim);
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.dlg-note { font-size: 11px; color: var(--dim-2); }

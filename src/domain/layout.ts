@@ -14,9 +14,49 @@ export function cellCenterBottom(c: Cell): Vec3 {
   return [c.pos[0], c.pos[1], c.pos[2]];
 }
 
-/** 极柱在世界坐标（pack 局部）中的位置 */
+/** 极柱布置方式（缺省同端并列） */
+export function termLayoutOf(type: CellType): 'same-end' | 'both-ends' {
+  return type.termLayout ?? 'same-end';
+}
+
+/** 极柱沿 Z 的偏心量（mm，取正）：同端并列 = 间距的一半；一顶一底 = 0（居中） */
+export function termHalf(type: CellType): number {
+  if (termLayoutOf(type) === 'both-ends') return 0;
+  const gap = Number.isFinite(type.termGap) ? Math.max(0, type.termGap) : 0;
+  const limit = type.form === 'cylinder' ? type.w * 0.45 : type.w * 0.5 - 4;
+  return Math.min(gap / 2, Math.max(0, limit));
+}
+
+/** 编号贴片的抬升量：一顶一底时正极在中心，编号要让到极柱之上 */
+export function numberLift(type: CellType): number {
+  return termLayoutOf(type) === 'both-ends' ? 3.9 : 0.9;
+}
+
+/** 编号贴片沿宽向的偏移：一顶一底时让开正中间的极柱 */
+export function numberShiftZ(type: CellType): number {
+  return termLayoutOf(type) === 'both-ends' ? -type.w * 0.24 : 0;
+}
+
+/** 极柱有效尺寸：圆柱取直径，方壳取 长 × 宽（按布置方式夹到电芯本体可用范围内） */
+export function termSizeOf(type: CellType): { a: number; b: number } {
+  const raw = Array.isArray(type.termSize) ? type.termSize : [16, 16];
+  const a0 = Number.isFinite(raw[0]) ? Math.max(1, raw[0]!) : 16;
+  const b0 = Number.isFinite(raw[1]) ? Math.max(1, raw[1]!) : 16;
+  const both = termLayoutOf(type) === 'both-ends';
+  if (type.form === 'cylinder') {
+    // 同端并列时两极柱要并排塞进直径内，各自不能超过一半
+    const lim = both ? type.w * 0.85 : type.w * 0.48;
+    const d = Math.min(a0, lim);
+    return { a: d, b: d };
+  }
+  const limA = both ? type.t * 0.85 : type.t * 0.45;
+  const limB = both ? type.w * 0.85 : type.w * 0.42;
+  return { a: Math.min(a0, limA), b: Math.min(b0, limB) };
+}
+
+/** 极柱在世界坐标（pack 局部）中的位置（走线示意：一顶一底时负极仍取顶面引出点） */
 export function terminals(type: CellType, c: Cell): { plus: Vec3; minus: Vec3 } {
-  const half = type.form === 'cylinder' ? type.w * 0.3 : Math.max(20, type.w * 0.25);
+  const half = termHalf(type);
   const y = c.pos[1] + type.h + 0.4;
   const rot = ((c.rot ?? 0) * Math.PI) / 180;
   const dir = c.flipped ? -1 : 1;

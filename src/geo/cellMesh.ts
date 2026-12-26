@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CellType } from '../doc/types';
+import { termHalf, termLayoutOf, termSizeOf } from '../domain/layout';
 
 export interface CellGeo {
   body: THREE.BufferGeometry;
@@ -59,7 +60,9 @@ function colored(geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
 function mergeColored(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
-  for (const g of list) {
+  for (const raw of list) {
+    // 展开索引：合并时只搬 position，索引化几何会丢掉三角形顺序（顶盖会破洞）
+    const g = raw.index ? raw.toNonIndexed() : raw;
     const p = g.getAttribute('position') as THREE.BufferAttribute;
     const c = g.getAttribute('color') as THREE.BufferAttribute;
     const pa = p.array as ArrayLike<number>;
@@ -77,6 +80,9 @@ function mergeColored(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
 export function buildCellGeometry(type: CellType): CellGeo {
   const { t, w, h } = type;
   const atlas = numberAtlas();
+  const size = termSizeOf(type);
+  const layout = termLayoutOf(type);
+  const half = termHalf(type);
   if (type.form === 'cylinder') {
     const r = w / 2;
     const bodyH = Math.max(2, h - 3);
@@ -84,12 +90,24 @@ export function buildCellGeometry(type: CellType): CellGeo {
     body.translate(0, bodyH / 2, 0);
     const cap = new THREE.CylinderGeometry(r, r, 3, 24, 1);
     cap.translate(0, h - 1.5, 0);
-    const half = w * 0.3;
-    const pr = Math.max(3, r * 0.28);
-    const p1 = new THREE.CylinderGeometry(pr, pr, 3, 16);
-    p1.translate(0, h + 1.2, half);
-    const p2 = new THREE.CylinderGeometry(pr, pr, 3, 16);
-    p2.translate(0, h + 1.2, -half);
+    const pr = Math.max(1.5, size.a / 2);
+    const ph = 3;
+    let p1: THREE.BufferGeometry;
+    let p2: THREE.BufferGeometry;
+    if (layout === 'both-ends') {
+      // 正极：顶面中心凸台；负极：底面内侧圆片（不探出本体）
+      p1 = new THREE.CylinderGeometry(pr, pr, ph, 20);
+      p1.translate(0, h + ph / 2 - 0.6, 0);
+      // 负极贴在底面外表面（略凸 0.3mm），从下方才看得见
+      p2 = new THREE.CylinderGeometry(pr * 0.92, pr * 0.92, 1.2, 20);
+      p2.translate(0, 0.3, 0);
+    } else {
+      const pz = Math.min(half, Math.max(0, r - pr - 0.8));
+      p1 = new THREE.CylinderGeometry(pr, pr, ph, 20);
+      p1.translate(0, h + ph / 2 - 0.6, pz);
+      p2 = new THREE.CylinderGeometry(pr, pr, ph, 20);
+      p2.translate(0, h + ph / 2 - 0.6, -pz);
+    }
     const poles = mergeColored([colored(p1, 0xd85a3c), colored(p2, 0x3f7ee0)]);
     return { body, cap, poles, top: h, numberAtlas: atlas };
   }
@@ -98,15 +116,34 @@ export function buildCellGeometry(type: CellType): CellGeo {
   body.translate(0, bodyH / 2, 0);
   const cap = new THREE.BoxGeometry(t * 0.94, 3, w * 0.94);
   cap.translate(0, h - 1.5, 0);
-  const half = Math.max(20, w * 0.25);
-  const pw = Math.min(t * 0.42, 26);
-  const ph = Math.min(w * 0.12, 20);
-  const p1 = new THREE.BoxGeometry(pw, 4, ph);
-  p1.translate(0, h + 2, half);
-  const p2 = new THREE.BoxGeometry(pw, 4, ph);
-  p2.translate(0, h + 2, -half);
+  const pw = Math.max(1, size.a);
+  const pd = Math.max(1, size.b);
+  let p1: THREE.BufferGeometry;
+  let p2: THREE.BufferGeometry;
+  if (layout === 'both-ends') {
+    p1 = new THREE.BoxGeometry(pw, 4, pd);
+    p1.translate(0, h + 1.4, 0);
+    p2 = new THREE.BoxGeometry(pw * 0.86, 1.2, pd * 0.86);
+    p2.translate(0, 0.3, 0);
+  } else {
+    const pz = Math.min(half, Math.max(0, w / 2 - pd / 2 - 1));
+    p1 = new THREE.BoxGeometry(pw, 4, pd);
+    p1.translate(0, h + 1.4, pz);
+    p2 = new THREE.BoxGeometry(pw, 4, pd);
+    p2.translate(0, h + 1.4, -pz);
+  }
   const poles = mergeColored([colored(p1, 0xd85a3c), colored(p2, 0x3f7ee0)]);
   return { body, cap, poles, top: h, numberAtlas: atlas };
+}
+
+/** 型号几何签名：任一影响外观的参数变化都要重建网格 */
+export function cellSig(type: CellType): string {
+  const s = termSizeOf(type);
+  return [
+    type.form, type.t, type.w, type.h, type.color,
+    type.termShape, type.termGap, termLayoutOf(type),
+    s.a.toFixed(2), s.b.toFixed(2),
+  ].join('|');
 }
 
 const NUM_VERT = /* glsl */ `
