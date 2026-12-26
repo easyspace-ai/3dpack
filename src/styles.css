@@ -429,6 +429,7 @@ button { cursor: pointer; }
   backdrop-filter: blur(8px); box-shadow: var(--sh-1);
 }
 .panel-tg:hover { color: var(--t1); border-color: var(--accent-line); background: #1a2230; }
+.sheet-grip { display: none; }
 .stage:not(.compact) .panel-tg { display: none; }
 
 /* 视角左右切换 + 帮助：底部右侧一组 */
@@ -1320,4 +1321,63 @@ input[type='range']:focus-visible { outline: none; }
 .cmd-foot {
   display: flex; align-items: center; gap: 12px; padding: 7px 12px;
   border-top: 1px solid var(--line); font-size: 10.5px; color: var(--t3);
+}
+
+/* ───────── v3.3：手机底部抽屉（≤760px） ───────── */
+@media (max-width: 760px) {
+  /* 面板变底部抽屉：不再左右挤压画布，画布永远占满 */
+  .stage.compact .panel.right {
+    position: fixed; left: 0; right: 0; bottom: 0; top: auto;
+    width: auto; height: 58vh; max-height: 620px;
+    transition: height 0.18s ease-out;
+    border-left: 0; border-top: 1px solid var(--line-strong);
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -18px 50px rgba(0, 0, 0, 0.6);
+    z-index: 30;
+    padding-top: 10px;
+    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+  /* 顶部把手：点一下在「半屏 / 近全屏」之间切换 */
+  .sheet-grip {
+    display: block; position: absolute; left: 50%; top: 0; transform: translateX(-50%);
+    width: 96px; height: 14px; padding: 0; border: 0; background: transparent; cursor: pointer;
+  }
+  .sheet-grip::after {
+    content: ''; display: block; margin: 4px auto 0;
+    width: 38px; height: 4px; border-radius: 2px; background: #3d4855;
+  }
+  .sheet-grip:active::after { background: var(--accent, #4a9eff); }
+  .stage.compact .panel.right .tabs { position: sticky; top: 0; z-index: 2; background: var(--panel-bg, #12181f); }
+
+  /* 开合按钮：右下角浮动胶囊，展开时文案变「收起面板」 */
+  .panel-tg {
+    position: fixed; right: 12px; bottom: 46px; top: auto; left: auto; z-index: 31;
+    height: 38px; padding: 0 15px; border-radius: 999px;
+    background: rgba(18, 24, 32, 0.94); border: 1px solid rgba(74, 158, 255, 0.42);
+    color: #bfe0ff; font-size: 12px; backdrop-filter: blur(8px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+  /* 抽屉打开时把浮动按钮抬到抽屉上方，避免被盖住 */
+  .stage:not(.no-panel) .panel-tg { bottom: calc(var(--sheet-h, 58vh) + 10px); }
+  .stage.compact.sheet-full .panel.right { height: 90vh; max-height: none; }
+  .stage.compact.sheet-full { --sheet-h: 90vh; }
+  /* 近全屏时不用浮动按钮，把手 / × 即可收起，避免压住 HUD */
+  .stage.compact.sheet-full .panel-tg { display: none; }
+
+  /* HUD 只留前两格（电芯 / 串并），其余在面板里看 */
+  .hud { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .hud-cell:nth-child(n + 3) { display: none; }
+
+  /* 状态条精简：只留提示条 + 体检入口，避免被裁 */
+  .statusbar { gap: 6px; padding: 0 8px; }
+  .statusbar > span { display: none; }
+  .statusbar > .st-hint, .statusbar > .st-chip, .statusbar > .spacer { display: inline-flex; }
+  .statusbar > .st-hint { display: none; }
+  .statusbar > .st-chip { flex: 0 0 auto; }
+  .statusbar { overflow: hidden; justify-content: flex-end; padding-right: 14px; }
+  .keys-box { max-height: 52vh; overflow: auto; }
+  .cmd-mask { padding-top: 8vh; }
+  .cmd-box { width: calc(100vw - 20px); }
+  .insp-box { width: calc(100vw - 16px); }
+  .insp-body { max-height: 58vh; }
 }

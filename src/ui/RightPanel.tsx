@@ -59,6 +59,8 @@ export function RightPanel(props: {
   onExportReport?: () => void;
   /** 紧凑态下由面板自己提供关闭入口 */
   onClose?: () => void;
+  /** 手机底部抽屉：点把手在「半屏 / 近全屏」之间切换 */
+  onToggleSheet?: () => void;
 }): React.ReactElement {
   const { der } = props;
   /** 「按串并排布」输入（0 = 跟随当前实际值） */
@@ -110,6 +112,9 @@ export function RightPanel(props: {
 
   return (
     <aside className="panel right">
+      {props.onToggleSheet ? (
+        <button className="sheet-grip" type="button" onClick={props.onToggleSheet} aria-label="调整面板高度" />
+      ) : null}
       <div className="ptabs">
         {TABS.map((t) => (
           <button

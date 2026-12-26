@@ -1951,3 +1951,30 @@ v2.2 的「汇流排 1:1 纸样」是**剪刀用的**：毫米原值、切块分
 - `vitest` +2 → **101 passed**（12 个编号齐全 / B+ B− 存在 / viewBox 自适应；0 芯抛错）。
 - `tsc` / `build` 通过。
 - 截图：`docs/shots/ui-v32-wiring.png`。
+
+---
+
+## 48 v3.3 手机底部抽屉（≤760px）
+
+### 48.1 为什么改
+原来 1180px 以下面板是「绝对定位覆盖在画布右侧」，手机竖屏下等于把 390 宽里的 300 宽全吃了，画布只剩一条缝；而且面板展开时没有明显的收入口（只有顶栏一个小胶囊）。改法是把手机面板做成**底部抽屉**：画布永远占满整屏，参数从下往上抽。
+
+### 48.2 做法
+- `App.tsx` 新增 `sheetFull` 状态，`<main className="stage compact … sheet-full">`；`RightPanel` 新增可选 `onToggleSheet`，仅紧凑态传入。
+- 抽屉本体 `.stage.compact .panel.right`：`position: fixed; left/right: 0; bottom: 0; height: 58vh; max-height: 620px; border-radius: 14px 14px 0 0`，`transition: height .18s`，底部补 `env(safe-area-inset-bottom)`。
+- 把手 `.sheet-grip`（面板内第一个元素，桌面 `display:none`）：96×14 的透明按钮，`::after` 画 38×4 的圆角条；点一下在 **58vh ↔ 90vh** 之间切换（近全屏看长表单）。高度靠 CSS 变量 `--sheet-h` 传递，浮动按钮跟着抬。
+- 开合按钮 `.panel-tg` 变右下浮动胶囊：收起显示「面板」、展开显示「收起面板」；`bottom: calc(var(--sheet-h) + 10px)`；近全屏档隐藏它（此时有把手与 `×`，避免压住 HUD）。
+- 手机端信息收敛：`.hud-cell:nth-child(n+3)` 隐藏（只留电芯数 / 串并电压）；状态条只留「无干涉 · N 项待处理」这个体检入口，提示条与右侧数字全部隐藏；`cmd-box / insp-box` 按 `100vw - 20px` 收边。
+- 顺手修掉一个定位坑：`.panel-tg` 原规则写着 `top: 14px`，媒体查询里只写 `bottom` 会让元素被 `top` 拉回顶部——必须 `top: auto; left: auto` 一起重置。
+
+### 48.3 实测（CDP，390×844 @2x）
+| 状态 | 结果 |
+| --- | --- |
+| 收起 | 画布 390×764 占满、`scrollWidth=390` 无横向溢出、HUD 可见 2 格、浮动按钮「面板」在右下 |
+| 展开 | 抽屉 `[0, 354, 390, 490]`（58vh）、按钮变「收起面板」并抬到抽屉上方 |
+| 点把手 | 高度 490 → 760（90vh），浮动按钮 `display:none` |
+| 再收起 | 按钮文案回到「面板」 |
+
+- `tsc` / `vitest 101 passed` / `build` / `verify:step 5/5` 全绿。
+- 截图：`docs/shots/ui-v33-mobile.png`（收起态）、`docs/shots/ui-v33-sheet-full.png`（近全屏）。
+- 场景脚本：`scripts/scenarios/s-mobile.mjs`、`s-mobile2.mjs`。

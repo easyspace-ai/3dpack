@@ -55,6 +55,7 @@ export function App(): React.ReactElement {
   const future = useStore((s) => s.future.length);
   const [preview, setPreview] = React.useState(false);
   const [compact, setCompact] = React.useState(() => window.innerWidth < 1180);
+  const [sheetFull, setSheetFull] = React.useState(false);
   const [showPanel, setShowPanel] = React.useState(() => window.innerWidth >= 1180);
   const fitted = React.useRef(false);
   const [typeDlg, setTypeDlg] = React.useState(false);
@@ -1025,7 +1026,7 @@ export function App(): React.ReactElement {
         />
       </header>
 
-      <main className={`stage${compact ? ' compact' : ''}${showPanel ? '' : ' no-panel'}`}>
+      <main className={`stage${compact ? ' compact' : ''}${showPanel ? '' : ' no-panel'}${sheetFull ? ' sheet-full' : ''}`}>
         <div
           className="vp"
           ref={hostRef}
@@ -1033,7 +1034,9 @@ export function App(): React.ReactElement {
           onDrop={onDrop}
         />
         {showPanel && !compact ? null : (
-          <button className="panel-tg" type="button" onClick={() => setShowPanel((v) => !v)}>展开面板</button>
+          <button className="panel-tg" type="button" onClick={() => setShowPanel((v) => !v)}>
+            {compact ? (showPanel ? '收起面板' : '面板') : '展开面板'}
+          </button>
         )}
         {der.elec.cellCount === 0 && !importOpen ? (
           <div className="cv-empty">
@@ -1133,6 +1136,7 @@ export function App(): React.ReactElement {
           onExportParts={onExportParts}
           onExportReport={onExportReport}
           onClose={compact && showPanel ? () => setShowPanel(false) : undefined}
+          onToggleSheet={compact ? () => setSheetFull((v) => !v) : undefined}
           onPreview={() => setPreview(true)}
           onExportDxf={onExportDxf}
           onToast={say}
