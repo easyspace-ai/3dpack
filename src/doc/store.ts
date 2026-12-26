@@ -84,6 +84,8 @@ export interface Store {
   addCellAt: (x: number, z: number) => void;
   duplicateAlong: (dir: 'x' | 'z', n: number, sign?: 1 | -1) => void;
   setBms: (patch: Partial<Pack['bms']>, label?: string) => void;
+  /** 电压采样线（均衡线）开关与线径 */
+  setBalance: (patch: Partial<Pack['balance']>, label?: string) => void;
   resizeGrid: (cols: number, rows: number) => void;
   /** 排布方式：网格 / 蜂窝（圆柱） */
   setPackLayout: (layout: 'grid' | 'hex') => void;
@@ -558,6 +560,10 @@ export const useStore = create<Store>()(
     setBms: (patch, label) => get().commit((d) => {
       Object.assign(activePack(d).bms, patch);
     }, label ?? '更新保护板'),
+    setBalance: (patch, label) => get().commit((d) => {
+      const p = activePack(d);
+      p.balance = { ...(p.balance ?? { enabled: true, gauge: 1.5 }), ...patch };
+    }, label ?? '更新采样线'),
     resizeGrid: (cols, rows) => get().commit((d) => {
       const p = activePack(d);
       const type = typeOf(d, p.typeId);

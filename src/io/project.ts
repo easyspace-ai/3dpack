@@ -43,6 +43,7 @@ function migrate(raw: Record<string, unknown>): Doc {
       epoxy: (oldPack.epoxy as Pack['epoxy']) ?? enc0.shell ? { enabled: true, t: 2 } : { enabled: false, t: 2 },
       foam: (oldPack.foam as Pack['foam']) ?? { enabled: true, t: 1 },
       bms: (oldPack.bms as Pack['bms']) ?? base.packs[0]!.bms,
+      balance: (oldPack.balance as Pack['balance']) ?? { enabled: true, gauge: 1.5 },
       cover: { enabled: true, t: 2, vent: { enabled: true, kind: 'circle', d: 40, w: 60, h: 40 } },
       divider: { enabled: true, t: 2 },
       cable: { enabled: true, d: 12 },

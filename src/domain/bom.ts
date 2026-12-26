@@ -7,6 +7,8 @@ export interface BomPack {
   bars: BarPath[];
   /** 内部线缆（可选，用于统计长度） */
   cables?: { length: number }[];
+  /** 电压采样线（可选，用于统计线芯数与长度） */
+  balance?: { wires: number; length: number; gauge: number };
 }
 
 export interface BomInput {
@@ -125,6 +127,19 @@ export function buildBom(input: BomInput): BomRow[] {
       qty: Math.round(cableLen),
       unit: 'mm',
       note: '总正/总负 → BMS（估算，含弯曲余量需另加 10%）',
+    });
+  }
+
+  const bal = packs.filter((p) => p.pack.balance?.enabled && p.pack.bms.enabled && p.balance);
+  if (bal.length > 0) {
+    const wires = bal.reduce((a, p) => a + (p.balance?.wires ?? 0), 0);
+    const len = bal.reduce((a, p) => a + (p.balance?.length ?? 0), 0);
+    rows.push({
+      item: '电压采样线',
+      spec: `AWG24 / ${bal[0]!.balance!.gauge}mm 线芯`,
+      qty: Math.round(len),
+      unit: 'mm',
+      note: `${wires} 芯，每颗电芯一根 → 保护板（估算，含弯曲余量需另加 15%）`,
     });
   }
 

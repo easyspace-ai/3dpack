@@ -8,6 +8,7 @@ import { checkCollisions } from '../domain/collision';
 import { aggregateElec, computeElec, elecConsistent } from '../domain/electrical';
 import { buildBom } from '../domain/bom';
 import { cutoutOverflow, effectiveCutouts, partHitsBox, partOverflow } from '../domain/parts';
+import { buildBalance, type BalanceResult } from '../domain/balance';
 import { useStore } from './store';
 
 /** 接触 / 引出统计（对齐参考工具的右侧结果面板） */
@@ -38,6 +39,10 @@ export interface PackDerived {
   stacked: boolean;
   /** 保护板到总正/总负的线缆（包局部坐标） */
   cables: CablePath[];
+  /** 电压采样线（均衡线）：每颗电芯一根 + 主干 */
+  balance: BalanceResult;
+  /** 包到仓内壁的六向余量（mm，负数=越界） */
+  clearance: { left: number; right: number; front: number; back: number; top: number; bottom: number };
   stats: PackStats;
 }
 
@@ -148,6 +153,8 @@ export function derive(doc: Doc): Derived {
       elec,
       stacked: false,
       cables: [],
+      balance: { paths: [], length: 0, wires: 0, gauge: 0 },
+      clearance: { left: 0, right: 0, front: 0, back: 0, top: 0, bottom: 0 },
       stats: {
         transitions,
         contacts: P,
@@ -161,6 +168,20 @@ export function derive(doc: Doc): Derived {
   // 线缆依赖包外廓（BMS 贴壁位置）
   for (const p of packs) {
     p.cables = buildCables(p.pack, p.type, p.bars, doc.enclosure);
+    p.balance = buildBalance(p.pack, p.type, doc.enclosure);
+  }
+
+  // 六向余量：包外廓到仓内壁（负数=越界）
+  for (const p of packs) {
+    const enc = doc.enclosure;
+    p.clearance = {
+      left: p.bbox.min[0] + enc.w / 2,
+      right: enc.w / 2 - p.bbox.max[0],
+      back: p.bbox.min[2] + enc.d / 2,
+      front: enc.d / 2 - p.bbox.max[2],
+      bottom: p.bbox.min[1],
+      top: enc.h - p.bbox.max[1],
+    };
   }
 
   // 是否被压在下面：上方还有别的可见包
@@ -196,7 +217,7 @@ export function derive(doc: Doc): Derived {
   );
   const fit = fitCheck(doc.enclosure, refs);
   const bom = buildBom({
-    packs: packs.map((p) => ({ pack: p.pack, type: p.type, elec: p.elec, bars: p.bars, cables: p.cables })),
+    packs: packs.map((p) => ({ pack: p.pack, type: p.type, elec: p.elec, bars: p.bars, cables: p.cables, balance: p.balance })),
     enc: doc.enclosure,
     elec,
     cutouts,

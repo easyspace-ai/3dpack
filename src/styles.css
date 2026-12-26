@@ -1098,3 +1098,15 @@ input[type='range']:focus-visible { outline: none; }
   .dragbar { gap: 6px; padding: 6px 8px; bottom: 10px; }
   .dragbar-uv { display: none; }
 }
+
+/* ───────────── v1.9：六向余量 chips ───────────── */
+.clr-row { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
+.clr {
+  display: inline-flex; align-items: baseline; gap: 3px;
+  height: 22px; padding: 0 7px; border-radius: 11px;
+  background: var(--s2); border: 1px solid var(--line-soft);
+  font-size: 10.5px; color: var(--t1); font-variant-numeric: tabular-nums;
+}
+.clr i { font-style: normal; font-size: 9.5px; color: var(--t4); }
+.clr.warn { border-color: rgba(240, 180, 80, 0.4); color: #f3cd86; }
+.clr.bad { border-color: rgba(242, 104, 111, 0.45); background: var(--bad-weak); color: #ffb9bd; }

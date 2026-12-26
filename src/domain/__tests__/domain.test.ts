@@ -1,4 +1,5 @@
 import { snapPanelUV, snapLabel } from '../snap';
+import { buildBalance } from '../balance';
 import { describe, expect, it } from 'vitest';
 import { activePack, createDoc, createPack, normalizePack, normalizeType, typeOf } from '../../doc/defaults';
 import { derive } from '../../doc/derive';
@@ -909,5 +910,46 @@ describe('snap：板面拖动吸附', () => {
     const r = snapPanelUV(0, 0, [120, 60], 200, 100, 4);
     expect(r.uv).toEqual([0, 0]);
     expect(snapLabel(r.hits)).toBe('水平居中 + 垂直居中');
+  });
+});
+
+
+describe('balance：电压采样线', () => {
+  it('每颗电芯一根 + 一条主干，长度为正且随电芯数增加', () => {
+    const doc = createDoc();
+    const type = typeOf(doc, doc.packs[0]!.typeId);
+    const pack = doc.packs[0]!;
+    const enc = doc.enclosure;
+    const r = buildBalance(pack, type, enc);
+    expect(r.wires, '线芯数 = 电芯数').toBe(pack.cells.length);
+    expect(r.paths.length, '每颗一根 + 主干').toBe(pack.cells.length + 1);
+    expect(r.length).toBeGreaterThan(0);
+
+    const more = { ...pack, cells: [...pack.cells, ...pack.cells.map((c) => ({ ...c, id: `x${c.id}` }))] };
+    const r2 = buildBalance(more, type, enc);
+    expect(r2.wires).toBe(pack.cells.length * 2);
+    expect(r2.length).toBeGreaterThan(r.length);
+  });
+
+  it('关掉采样线或保护板时一条都不生成', () => {
+    const doc = createDoc();
+    const type = typeOf(doc, doc.packs[0]!.typeId);
+    const pack = doc.packs[0]!;
+    const off = { ...pack, balance: { enabled: false, gauge: 1.5 } };
+    expect(buildBalance(off, type, doc.enclosure).paths).toEqual([]);
+    const noBms = { ...pack, bms: { ...pack.bms, enabled: false } };
+    expect(buildBalance(noBms, type, doc.enclosure).paths).toEqual([]);
+  });
+
+  it('采样线从极柱上方起，抬起来再收到包前缘的槽里', () => {
+    const doc = createDoc();
+    const type = typeOf(doc, doc.packs[0]!.typeId);
+    const pack = doc.packs[0]!;
+    const r = buildBalance(pack, type, doc.enclosure);
+    const first = r.paths[0]!;
+    expect(first.pts.length).toBe(4);
+    const y0 = first.pts[0]![1];
+    expect(first.pts[1]![1], '第二点是抬起来的').toBeGreaterThan(y0);
+    expect(first.pts[2]![2], '第三点在前缘外侧的槽里').toBeGreaterThan(first.pts[1]![2]);
   });
 });

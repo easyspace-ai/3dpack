@@ -992,6 +992,28 @@ export class Viewport {
         g.add(mesh);
       }
 
+      // 电压采样线（均衡线）：每颗电芯一根细线，收进包前缘的槽再送保护板
+      if (pd.balance.paths.length > 0) {
+        const segs: number[] = [];
+        for (const w of pd.balance.paths) {
+          for (let i = 1; i < w.pts.length; i += 1) {
+            const a = w.pts[i - 1]!;
+            const b = w.pts[i]!;
+            segs.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+          }
+        }
+        if (segs.length > 0) {
+          const bgeo = new THREE.BufferGeometry();
+          bgeo.setAttribute('position', new THREE.Float32BufferAttribute(segs, 3));
+          const bline = new THREE.LineSegments(
+            bgeo,
+            new THREE.LineBasicMaterial({ color: 0xf5c451, transparent: true, opacity: 0.92 }),
+          );
+          bline.renderOrder = 996;
+          g.add(bline);
+        }
+      }
+
       // 上盖板（可开泄压阀孔）
       const cov = pd.pack.cover;
       if (cov && cov.enabled && pd.pack.cells.length > 0) {

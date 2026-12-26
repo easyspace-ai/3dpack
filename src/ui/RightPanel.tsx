@@ -370,6 +370,30 @@ export function RightPanel(props: {
           <Num label="BMS 高" value={pack.bms.size[1]} min={20} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).bms.size[1] = v; })} />
         </div>
         <Num label="BMS 厚" value={pack.bms.thickness} min={2} max={60} unit="mm" onChange={(v) => st.commit((d) => { activePack(d).bms.thickness = v; })} />
+        <div className="kv-title">电压采样线（均衡线）</div>
+        <Toggle
+          label="采样线（每颗一根）"
+          checked={pack.balance?.enabled ?? true}
+          onChange={(v) => st.setBalance({ enabled: v })}
+        />
+        {pack.balance?.enabled ?? true ? (
+          <>
+            <Num
+              label="线径"
+              value={pack.balance?.gauge ?? 1.5}
+              min={0.3}
+              max={6}
+              step={0.1}
+              unit="mm"
+              onChange={(v) => st.setBalance({ gauge: v })}
+            />
+            <p className="tip">
+              {pd.balance.wires > 0
+                ? `${pd.balance.wires} 芯，合计 ${Math.round(pd.balance.length)} mm（极柱抬起 → 前缘走线槽 → 保护板）`
+                : '需要先开保护板 BMS 才会生成采样线'}
+            </p>
+          </>
+        ) : null}
         <div className="kv-title">内部线缆（总正/总负 → 保护板）</div>
         <Toggle
           label="BMS 线缆"
@@ -555,6 +579,22 @@ export function RightPanel(props: {
             ))}
           </ul>
         )}
+        <div className="kv-title">六向余量（包到仓壁）</div>
+        <div className="clr-row">
+          {([
+            ['左', pd.clearance.left],
+            ['右', pd.clearance.right],
+            ['前', pd.clearance.front],
+            ['后', pd.clearance.back],
+            ['上', pd.clearance.top],
+            ['下', pd.clearance.bottom],
+          ] as const).map(([k, v]) => (
+            <span key={k} className={`clr${v < 0 ? ' bad' : v < 1 ? ' warn' : ''}`}>
+              <i>{k}</i>
+              {Math.round(v * 10) / 10}
+            </span>
+          ))}
+        </div>
         {der.collisions.length > 0 ? (
           <>
             <div className="btn-row">

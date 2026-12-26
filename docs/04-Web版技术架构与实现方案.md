@@ -1572,3 +1572,24 @@ v1.0 解决的是「东西挪到哪」，v1.2 解决的是「看起来是不是�
   - 拖动元器件 → `.dragbar` 出现「元器件 显示屏 2 u 99.3 · v -136.2 mm 取消 Esc 确定 Enter」；按 Enter → 提示「元器件已移到 …」且 localStorage 里该元器件 uv 被改写；再拖一次 → 按 Esc → 文档 uv 不变。
   - 吸附：把元器件拖到贴边 / 中线附近，bar 的 u/v 落在 115.0（= w/2 - half）这类整数值上，截图可见穿过物体的对齐线与「已吸附」提示。
 - 截图：`docs/shots/ui-v18-dragbar.png`（待确认条）、`docs/shots/ui-v18-snap.png`（吸附对齐线）。
+
+## 34. v1.9：电压采样线（均衡线）+ 六向余量
+
+### 34.1 采样线为什么值得做
+视频和参考站里，电芯极柱上都有一根细线排到保护板——这是**电压采样（均衡）线束**，1:1 复刻不能只有「总正 / 总负」两根粗线。它同时是 BOM 里不可忽略的一项物料（AWG24 线 + 端子），排真实包时必须算长度。
+
+### 34.2 数据与派生
+- `Pack` 新增 `balance: { enabled: boolean; gauge: number }`（默认 `true / 1.5mm`），`normalizePack` 与 `project.ts` 的 v1→v2 迁移都补齐，旧文档打开不炸。
+- 新增 `src/domain/balance.ts` 的 `buildBalance(pack, type, enclosure)`：
+  - 前置条件：`pack.balance.enabled && pack.bms.enabled && cells > 0`，否则返回空结果（不画线、不进 BOM）。
+  - 每颗电芯一条 4 点折线：**极柱上方 0.4mm 起** → 抬高 12mm 让开汇流排 → 走到包前缘外侧的走线槽（`z = bbox.max[2] + 6`）→ 向包中线收 25% 汇入主线束。
+  - 再加一条主干：「槽中点 → 保护板板面」。`length` 累加所有折线，`wires` = 电芯数。
+- `PackDerived.balance` 在 `derive.ts` 的包循环里算好；`bom.ts` 新增「电压采样线」行（规格 `AWG24 / 1.5mm 线芯`，数量取整 mm，备注含线芯数与 +15% 余量提示）。
+- 渲染：`Viewport` 把每条折线拆成线段塞进一个 `LineSegments`（`0xf5c451`、`opacity 0.92`、`renderOrder 996`），与电缆的管状几何分开，避免每根线都建 mesh。
+
+### 34.3 六向余量
+真实排包时最常问的一句是「这边还剩多少」。`PackDerived` 新增 `clearance: {left,right,front,back,top,bottom}`，由 `bbox` 与 `enclosure` 直接相减（负数=越界）。UI 放在「校验」段顶部，一排 6 个 chip：`< 1mm` 转黄、`< 0` 转红。
+
+### 34.4 验收
+- `vitest`：+3 条（12 芯 → 12 根 + 1 主干且长度随电芯数递增；关采样线 / 关保护板 → 0 条；折线第 2 点抬高、第 3 点已在前缘槽里），共 **67 passed**。
+- CDP 截图：`docs/shots/ui-v19-balance.png`（顶面黄色采样线从前排极柱抬起、经前缘槽汇入）、`docs/shots/ui-v19-clearance.png`（校验段 `左22.5 右22.5 前26.1 后26.1 上24.8 下0`）。

@@ -125,6 +125,8 @@ export interface Pack {
     /** 贴面内的中心偏移（mm，相对仓中心）：front/back → [X, Y]，left/right → [Z, Y]，top/bottom → [X, Z] */
     uv: Vec2;
   };
+  /** 电压采样线（均衡线）：每颗电芯一根细线汇到保护板 */
+  balance: { enabled: boolean; gauge: number };
   /** 上盖板（可开泄压阀孔） */
   cover: {
     enabled: boolean;
