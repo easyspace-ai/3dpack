@@ -9,7 +9,7 @@ import { derive } from './derive';
 import { buildArrayCells, centerPack, newId, packBBox, pitch, renumber, unionBBox } from '../domain/layout';
 import { computeElec } from '../domain/electrical';
 import { bestGrid } from '../domain/layoutFit';
-import { defaultPart } from '../domain/parts';
+import { defaultPart, PART_SPECS } from '../domain/parts';
 import { bmsAutoSpot } from '../domain/bmsPlace';
 import { buildBars } from '../domain/routing';
 
@@ -469,7 +469,9 @@ export const useStore = create<Store>()(
         ['charge', [0, -hh * 0.45]],
       ];
       const missing = layout.filter(([k]) => !now.parts.some((p) => p.panel === 'front' && p.kind === k));
-      const hint = missing.length === 0 ? '前门套件已齐，没有重复加' : `前门套件：新增 ${missing.length} 件（屏/急停/空开/充电座/警示贴）`;
+      const hint = missing.length === 0
+        ? '前门套件已齐，没有重复加'
+        : `前门套件：新增 ${missing.length} 件（${missing.map(([k]) => PART_SPECS[k].label).join(' / ')}）`;
       get().commit((d) => {
         const enc = d.enclosure;
         for (const [kind, uv] of layout) {
