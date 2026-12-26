@@ -132,7 +132,8 @@ export function createEnclosure(): Enclosure {
     h: 232,
     d: 580,
     wall: 2,
-    clearance: { left: 3, right: 3, bottom: 2, top: 10, front: 3, back: 3 },
+    // top 14：采样线从极柱抬 12 mm 走，盖下再留 2 mm —— 默认工程不该自己就不过体检
+    clearance: { left: 3, right: 3, bottom: 2, top: 14, front: 3, back: 3 },
     visible: true,
     shell: { enabled: true, t: 2, opacity: 0.09 },
     cutouts: [

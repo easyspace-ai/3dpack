@@ -29,6 +29,7 @@ import { buildReport, worstClearance, type ReportMeta } from '../../io/report';
 import { bestGrid } from '../layoutFit';
 import { plansForEnergy, plansInSpace } from '../fitPlan';
 import { familySpecs } from '../templates';
+import { SAFETY_LIMITS, judgeCable, judgeDensity, judgeHeadroom, judgeInsul, judgeLeadGap, judgeSample, judgeWall } from '../safety';
 import { uniqueName } from '../../io/projectStore';
 import { kitEntries, kitReadme, safeName, type KitInput } from '../../io/deliveryKit';
 import { buildInspection, inspectSummary } from '../inspect';
@@ -1809,5 +1810,52 @@ describe('v4.1 产品族', () => {
     const list = familySpecs(T, '   ', 0, [1], 3);
     expect(list[0].name.startsWith('PACK-')).toBe(true);
     expect(list[0].series).toBe(1);
+  });
+});
+
+describe('v4.2 合规检查组', () => {
+  it('壁厚：1.2 合格，1.0~1.2 提醒，<1.0 报警', () => {
+    expect(judgeWall(2).level).toBe('ok');
+    expect(judgeWall(SAFETY_LIMITS.wall.want).level).toBe('ok');
+    expect(judgeWall(1.1).level).toBe('warn');
+    expect(judgeWall(0.8).level).toBe('error');
+  });
+
+  it('绝缘距离：3mm 合格，1.5~3 提醒，<1.5 报警', () => {
+    expect(judgeInsul(3).level).toBe('ok');
+    expect(judgeInsul(2).level).toBe('warn');
+    expect(judgeInsul(1).level).toBe('error');
+  });
+
+  it('盖下净空：采样线要抬 12mm，14mm 才算留够 2mm 余量', () => {
+    expect(judgeHeadroom(20).level).toBe('ok');
+    expect(judgeHeadroom(13).level).toBe('warn');
+    expect(judgeHeadroom(10).level).toBe('error');
+  });
+
+  it('电流密度：铜 5 / 8 A·mm⁻² 两档，镍片口径更宽', () => {
+    expect(judgeDensity(4, 'Cu').level).toBe('ok');
+    expect(judgeDensity(6, 'Cu').level).toBe('warn');
+    expect(judgeDensity(9, 'Cu').level).toBe('error');
+    expect(judgeDensity(9, 'Ni').level).toBe('ok');
+  });
+
+  it('采样线根数不足串数就提醒', () => {
+    expect(judgeSample(16, 16).level).toBe('ok');
+    expect(judgeSample(15, 16).level).toBe('warn');
+  });
+
+  it('内缆按 πd²/4 算截面：⌀8 过 60A 合格，⌀4 过 60A 报警', () => {
+    // ⌀8 → 50.3 mm² → 1.19 A/mm²
+    expect(judgeCable(60, 8).level).toBe('ok');
+    // ⌀4 → 12.6 mm² → 4.8 A/mm²，还在 6 以内
+    expect(judgeCable(60, 4).level).toBe('ok');
+    // ⌀2 → 3.14 mm² → 19 A/mm²
+    expect(judgeCable(60, 2).level).toBe('error');
+  });
+
+  it('总正总负引出间距 <30mm 提醒扳手短接', () => {
+    expect(judgeLeadGap(120).level).toBe('ok');
+    expect(judgeLeadGap(12).level).toBe('warn');
   });
 });

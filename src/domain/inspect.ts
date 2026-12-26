@@ -12,12 +12,13 @@
 import type { Doc } from '../doc/types';
 import type { Derived, PackDerived } from '../doc/derive';
 import { checkLoad } from './eleccheck';
+import { buildSafety } from './safety';
 
 export type InspectLevel = 'error' | 'warn' | 'ok';
 
 export interface InspectItem {
   id: string;
-  /** 分组：装配 / 结构 / 电气 / 走线 / 出图 */
+  /** 分组：装配 / 结构 / 电气 / 安全 / 走线 / 出图 */
   group: string;
   title: string;
   detail: string;
@@ -180,6 +181,11 @@ export function buildInspection(d: Derived, doc: Doc): InspectItem[] {
       detail: `串间过渡 ${pd.stats.transitions} 处 · 焊点 ${pd.stats.contacts * pd.stats.transitions} 个 · 引出距离 ${round1(pd.stats.leadDist)} mm`,
       level: pd.stats.plusNo === 0 || pd.stats.minusNo === 0 ? 'warn' : 'ok',
     });
+  }
+
+  // —— 安全（合规组：只报真实算得出来的，规则原文跟着走）——
+  for (const s of buildSafety(d, doc)) {
+    out.push({ id: s.id, group: '安全', title: s.title, detail: `${s.detail}（判据：${s.rule}）`, level: s.level });
   }
 
   // —— 走线 ——
