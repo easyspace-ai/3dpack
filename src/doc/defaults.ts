@@ -155,6 +155,28 @@ export function createEnclosure(): Enclosure {
   };
 }
 
+/** 空白工程：一个 0 芯的电池包 + 默认箱体，从零开始排 */
+export function createBlankDoc(): Doc {
+  const library = CELL_LIBRARY.map((c) => ({ ...c, builtin: true }));
+  const type = library[0]!;
+  const pack = createPack(type, { name: '电池包 A', cols: 1, rows: 1 });
+  pack.cells = [];
+  pack.origin = [0, 0, 0];
+  pack.bms.enabled = false;
+  pack.balance.enabled = false;
+  pack.cover.enabled = false;
+  return {
+    version: 2,
+    name: '未命名项目',
+    enclosure: createEnclosure(),
+    library,
+    packs: [pack],
+    activeId: pack.id,
+    view: { clip: 1, explode: 0, showNumbers: true, showBars: true, numScale: 1, numLift: 0 },
+    elec: { loadA: 60, material: 'Ni', cellR: 15, jointR: 0.3, hCoef: 15, cellDT: 0 },
+  };
+}
+
 export function createDoc(): Doc {
   const library = CELL_LIBRARY.map((c) => ({ ...c, builtin: true }));
   const type = library[0]!;

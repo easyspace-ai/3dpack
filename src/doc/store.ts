@@ -3,7 +3,7 @@ import { immer } from 'zustand/middleware/immer';
 import { ALL_PRESET_FIELDS, PRESET_FIELD_LABEL, applyEnclosureGroups, applyPackGroups, onlyShellFields, presetFields } from '../domain/preset';
 import { mergeLibrary as mergeLibraryPure } from '../io/libStore';
 import type { CellType, Doc, ElecCheck, Enclosure, ExtBay, Pack, Part, PartKind, PoleRef, Preset, PresetField, Route, ViewState } from './types';
-import { activePack, createDoc, createPack, normalizePack, packOf, typeOf } from './defaults';
+import { activePack, createBlankDoc, createDoc, createPack, normalizePack, packOf, typeOf } from './defaults';
 import { autoFitEnclosure, fitCheck } from '../domain/enclosure';
 import { derive } from './derive';
 import { buildArrayCells, centerPack, newId, packBBox, pitch, renumber, unionBBox } from '../domain/layout';
@@ -37,6 +37,8 @@ export interface Store {
   setWireFrom: (p: PoleRef | null) => void;
   replaceDoc: (doc: Doc) => void;
   loadDemo: () => void;
+  /** 新建空白工程（0 芯） */
+  loadBlank: () => void;
   rename: (name: string) => void;
 
   // 箱体
@@ -302,6 +304,16 @@ export const useStore = create<Store>()(
       set((s) => {
         s.past.push(snap);
         s.doc = doc;
+        s.selected = [];
+        s.wireFrom = null;
+        s.rev += 1;
+      });
+    },
+    loadBlank: () => {
+      const snap = clone(get().doc);
+      set((s) => {
+        s.past.push(snap);
+        s.doc = createBlankDoc();
         s.selected = [];
         s.wireFrom = null;
         s.rev += 1;

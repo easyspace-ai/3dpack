@@ -2690,9 +2690,11 @@ export class Viewport {
       cx: (x0 + x1) / 2,
       cy: (min[1] + max[1]) / 2 + (enc.visible ? enc.h * 0.5 : 0) * 0.35,
       cz: (z0 + z1) / 2,
-      sx: enc.visible ? Math.max(x1 - x0, der.size.x) : der.size.x,
+      // 箱体内腔也算进构图范围：电芯包比箱体小时（例如新建空工程），
+      // 只按包算会把箱体边裁在画布外
+      sx: enc.visible ? Math.max(x1 - x0, der.size.x, enc.w + enc.wall * 2) : der.size.x,
       sy: enc.visible ? Math.max(enc.h, der.size.y) : der.size.y,
-      sz: enc.visible ? Math.max(z1 - z0, der.size.z) : der.size.z,
+      sz: enc.visible ? Math.max(z1 - z0, der.size.z, enc.d + enc.wall * 2) : der.size.z,
     };
   }
 
@@ -2776,7 +2778,7 @@ export class Viewport {
     const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
     const needV = sy / (2 * Math.tan(vFov / 2));
     const needH = Math.max(sx, sz) / (2 * Math.tan(hFov / 2));
-    const dist = Math.max(needV, needH) * 1.55 + 90;
+    const dist = Math.max(needV, needH) * 1.66 + 96;
     return dir.clone().normalize().multiplyScalar(dist);
   }
 

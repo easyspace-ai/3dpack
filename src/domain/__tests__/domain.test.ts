@@ -1,7 +1,7 @@
 import { snapPanelUV, snapLabel } from '../snap';
 import { buildBalance } from '../balance';
 import { describe, expect, it } from 'vitest';
-import { activePack, createDoc, createPack, normalizePack, normalizeType, typeOf } from '../../doc/defaults';
+import { activePack, createBlankDoc, createDoc, createPack, normalizePack, normalizeType, typeOf } from '../../doc/defaults';
 import { derive } from '../../doc/derive';
 import { buildArrayCells, orderCells, pitch, renumber, packBBox, termHalf, termSizeOf, terminals, unionBBox } from '../layout';
 import { cutoutOverflow, effectiveCutouts, defaultPart } from '../parts';
@@ -1478,5 +1478,25 @@ describe('v3.5 本机电芯库', () => {
     const s = memStore();
     s.setItem(LIB_KEY, '{oops');
     expect(loadLibrary(s)).toEqual([]);
+  });
+});
+
+/* ───────── v3.6 新建工程 ───────── */
+describe('v3.6 新建工程', () => {
+  it('空白工程是 0 芯，示例是 12 芯', () => {
+    const b = createBlankDoc();
+    expect(b.packs).toHaveLength(1);
+    expect(b.packs[0]!.cells).toHaveLength(0);
+    expect(b.packs[0]!.bms.enabled).toBe(false);
+    expect(b.packs[0]!.origin).toEqual([0, 0, 0]);
+    expect(createDoc().packs[0]!.cells).toHaveLength(12);
+  });
+
+  it('空白工程能跑 derive，不会因为 0 芯炸掉', () => {
+    const der = derive(createBlankDoc());
+    expect(der.elec.cellCount).toBe(0);
+    expect(der.collisions).toHaveLength(0);
+    // 0 芯时包尺寸本就是 0（UI 改显示内腔尺寸），但不能出 NaN
+    expect([...der.bbox.min, ...der.bbox.max].every((v) => Number.isFinite(v))).toBe(true);
   });
 });

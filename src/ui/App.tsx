@@ -9,6 +9,7 @@ import { TypeDialog } from './TypeDialog';
 import { NumPanel } from './NumPanel';
 import { ImportDialog } from './ImportDialog';
 import { ExportDialog, type ExportKind } from './ExportDialog';
+import { NewDocDialog } from './NewDocDialog';
 import { saveRef, loadRef, clearRef } from '../io/refStore';
 import { bomToCsv } from '../domain/bom';
 import { flatsToDxf } from '../io/dxf';
@@ -67,6 +68,7 @@ export function App(): React.ReactElement {
   const [busy, setBusy] = React.useState('');
   /** 我的工程（本机方案库） */
   const [projOpen, setProjOpen] = React.useState(false);
+  const [newOpen, setNewOpen] = React.useState(false);
   const [inspOpen, setInspOpen] = React.useState(false);
   const [projId, setProjId] = React.useState<string | null>(null);
   const dragType = React.useRef<string | null>(null);
@@ -957,6 +959,7 @@ export function App(): React.ReactElement {
           </button>
         </div>
         <div className="tb-group io-group">
+          <button type="button" className="tb new-btn" title="新建工程（空白 / 示例）" onClick={() => setNewOpen(true)}>新建</button>
           <button type="button" className="tb" title="导入 STEP / STL / GLB / 工程 JSON" onClick={() => setImportOpen(true)}>导入</button>
           <button type="button" className="tb" title="保存工程到本地（.json）" onClick={onSave}>保存</button>
           <button type="button" className="tb acc" title="导出工程 / 展开图 / BOM / 模型" onClick={() => setExportOpen(true)}>导出</button>
@@ -1051,7 +1054,7 @@ export function App(): React.ReactElement {
                 type="button"
                 onClick={() => {
                   setMore(false);
-                  if (window.confirm('新建将清空当前编辑，确定？')) useStore.getState().loadDemo();
+                  setNewOpen(true);
                 }}
               >新建项目</button>
               <button
@@ -1320,8 +1323,14 @@ export function App(): React.ReactElement {
           title="体检：装配 / 结构 / 电气 / 走线 / 出图 全部检查项"
           onClick={() => setInspOpen(true)}
         >
-          {der.collisions.length > 0 ? `${der.collisions.length} 处干涉` : '无干涉'}
-          <em>{inspBad > 0 ? ` · ${inspBad} 项待处理` : ' · 体检通过'}</em>
+          {der.elec.cellCount === 0 ? '空工程' : der.collisions.length > 0 ? `${der.collisions.length} 处干涉` : '无干涉'}
+          <em>
+            {der.elec.cellCount === 0
+              ? ' · 拖一颗电芯进来'
+              : inspBad > 0
+                ? ` · ${inspBad} 项待处理`
+                : ' · 体检通过'}
+          </em>
         </button>
         <span className="st-sep" />
         <span>{kb()}</span>
@@ -1343,6 +1352,20 @@ export function App(): React.ReactElement {
 
       {inspOpen ? (
         <InspectDialog doc={doc} der={der} onClose={() => setInspOpen(false)} onToast={say} />
+      ) : null}
+
+      {newOpen ? (
+        <NewDocDialog
+          onClose={() => setNewOpen(false)}
+          onToast={say}
+          onCreated={() => {
+            setProjId(null);
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            // 新建后包体与箱体尺寸都可能变，等 derive 推到视口再构图（两次保险，第二次覆盖动画尾巴）
+            window.setTimeout(() => vpRef.current?.fitView(), 260);
+            window.setTimeout(() => vpRef.current?.fitView(), 620);
+          }}
+        />
       ) : null}
 
       {projOpen ? (

@@ -431,6 +431,14 @@ button { cursor: pointer; }
 .panel-tg:hover { color: var(--t1); border-color: var(--accent-line); background: #1a2230; }
 .sheet-grip { display: none; }
 
+/* 新建工程弹窗 */
+.modal-box.newdoc { width: 560px; max-width: calc(100vw - 32px); }
+.newdoc-row { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; }
+.newdoc-row > span { width: 56px; font-size: 12px; color: var(--t3); }
+.newdoc-row .inp { flex: 1; height: 30px; }
+.tb.new-btn { color: #bfe0ff; }
+.tb.new-btn:hover { background: #1a2230; }
+
 /* 型号卡片右上角的删除（只给自定义型号，hover/聚焦才显形） */
 .lib-cell { position: relative; }
 .lib-del {
