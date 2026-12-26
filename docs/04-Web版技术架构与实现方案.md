@@ -1807,3 +1807,27 @@ DXF 给钣金、纸样给裁剪、ZIP 给切片 —— 但对接客户 / 内部�
 | 导入后 | chip 显示 `钜恒超容32S模组套料.step`，尺寸 `641×280×155`，可继续「对位」 |
 | 骨架屏 | 首帧移除，无残留遮罩 |
 - 截图：`docs/shots/ui-v27-busy.png`（解析中进度条）、`ui-v27-step-worker.png`（worker 解析完成）。
+
+## 43. v2.8：本地工程库（多方案存档与切换）
+
+### 43.1 为什么
+此前只有一个「草稿」：文档自动写 `localStorage`（`packforge.doc.v3`）+ IndexedDB 里的参考件，刷新能回来，但**只能存一个方案**。实际做电池包要同时推进几个方案（客户 A 的 16S2P / 客户 B 的 12S1P），切来切去只能靠导 `.json` 再导回来，路径太长。
+
+### 43.2 做法
+- **新 store**：IndexedDB 库 `packforge` 版本 1→2，`onupgradeneeded` 里同时建 `ref`（参考件 blob，keyPath 无）与 `projects`（keyPath `id`）。`src/io/refStore.ts` 与 `src/io/projectStore.ts` 的 `DB_VER` 必须同为 2，否则谁先打开谁把版本定死，另一个 store 就建不出来。
+- **记录格式**：`ProjectRecord = {id, name, updatedAt, packs, cells, series, parallel, json}`；`json` 与导出的 `.packproj.json` 完全同一份格式，所以存档和文件能互相搬。
+- **摘要放在记录上**（包数 / 芯数 / 串并）而不是打开列表时现算：列表只需读 meta，不必解析 5 份文档。
+- **命名去重**：`uniqueName(base, used)` 纯函数，另存为时同名自动加序号（`未命名项目` → `未命名项目 2` → `未命名项目 3`），避免出现两条同名方案分不清。
+- **UI**：顶栏工程名右侧一个 `▤ 工程库` 按钮（≤1180px 只留图标，避免挤压「参考件 chip」）→ 居中弹窗 `.proj-box`：名称输入 + 「保存当前」（有 id 覆盖，无 id 新建）+「另存为」+ 列表（名称 / `12/26 20:52 · 1 包 · 12 芯 · 12S1P` / 当前标记 / 打开·改名·复制·删除）+ 空态文案 + 底部提示「方案存本机，清浏览器数据会一起清掉，重要方案请导出 .json 留底」。
+- **打开 = 换文档**：`replaceDoc(doc)` + `setProjId(id)` + 120ms 后 `fitView()`（等 React 提交完 DOM 再套视野，否则相机按旧包围盒取景）。
+
+### 43.3 实测
+| 场景 | 结果 |
+| --- | --- |
+| 空库 | 占位文案「本机还没有存档方案。点上面「存为本机方案」…」 |
+| 存当前 | 列表 1 行：`12/26 20:49 · 1 包 · 12 芯 · 12S1P · 当前` |
+| 复制 | 生成「未命名项目 副本」，两条并列 |
+| 另存（16S2P 状态下） | 自动命名「未命名项目 2」，HUD `16S2P 51.2V 560Ah 28.67kWh` |
+| 打开 12S1P 那条 | HUD 回到 `12S1P 38.4V 280Ah 10.75kWh`，3D 与面板同步刷新 |
+- `vitest` +1 → **84 passed**（`uniqueName` 五组用例）；`tsc` / `build` / `verify:step 5/5` 全绿。
+- 截图：`docs/shots/ui-v28-projects.png`（弹窗两方案）、`ui-v28-switch.png`（切回 12S1P）。

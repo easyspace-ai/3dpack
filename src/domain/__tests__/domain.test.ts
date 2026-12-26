@@ -24,6 +24,7 @@ import { cellSig } from '../../geo/cellMesh';
 import { alignScale, rotatedSize } from '../refAlign';
 import { buildReport, worstClearance, type ReportMeta } from '../../io/report';
 import { bestGrid } from '../layoutFit';
+import { uniqueName } from '../../io/projectStore';
 
 function first(doc: ReturnType<typeof createDoc>) {
   const pack = activePack(doc);
@@ -1147,5 +1148,15 @@ describe('按串并自动排布（v2.6）', () => {
     const bad = bestGrid(0, 0, 0, 0, 0);
     expect(bad.cols).toBeGreaterThanOrEqual(1);
     expect(bad.rows).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('工程库命名', () => {
+  it('同名自动加序号', () => {
+    expect(uniqueName('未命名项目', [])).toBe('未命名项目');
+    expect(uniqueName('未命名项目', ['未命名项目'])).toBe('未命名项目 2');
+    expect(uniqueName('未命名项目', ['未命名项目', '未命名项目 2'])).toBe('未命名项目 3');
+    expect(uniqueName('  ', ['未命名项目'])).toBe('未命名项目 2');
+    expect(uniqueName('A', ['B'])).toBe('A');
   });
 });

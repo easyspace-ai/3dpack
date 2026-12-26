@@ -13,6 +13,7 @@ import { saveRef, loadRef, clearRef } from '../io/refStore';
 import { bomToCsv } from '../domain/bom';
 import { flatsToDxf } from '../io/dxf';
 import { buildReport } from '../io/report';
+import { ProjectsDialog } from './ProjectsDialog';
 import { download, downloadBlob, fromProject, toProject } from '../io/project';
 import { makeZip } from '../io/zip';
 import { geomToStl } from '../domain/holder';
@@ -52,6 +53,9 @@ export function App(): React.ReactElement {
   const [toast, setToast] = React.useState('');
   /** 长任务进度文字（STEP 解析等），非空时画布顶部显示进度条 */
   const [busy, setBusy] = React.useState('');
+  /** 我的工程（本机方案库） */
+  const [projOpen, setProjOpen] = React.useState(false);
+  const [projId, setProjId] = React.useState<string | null>(null);
   const dragType = React.useRef<string | null>(null);
   const lastHint = React.useRef('');
   const [keysOpen, setKeysOpen] = React.useState(false);
@@ -618,6 +622,12 @@ export function App(): React.ReactElement {
             <span>{der.elec.series}S{der.elec.parallel}P</span>
             <i className="sep" />
             <span>{kb()}</span>
+            <button
+              type="button"
+              className="proj-lib"
+              title="我的工程：本机多方案存档与切换"
+              onClick={() => setProjOpen(true)}
+            ><span className="pl-ico">▤</span><span className="pl-txt">工程库</span></button>
           </span>
         </div>
         <div className="spacer" />
@@ -1052,6 +1062,22 @@ export function App(): React.ReactElement {
         <span className="st-sep" />
         <span><b>{der.elec.energyKwh}</b> kWh</span>
       </footer>
+
+      {projOpen ? (
+        <ProjectsDialog
+          doc={doc}
+          currentId={projId}
+          onClose={() => setProjOpen(false)}
+          onOpen={(d, id) => {
+            useStore.getState().replaceDoc(d);
+            setProjId(id);
+            setTimeout(() => vpRef.current?.fitView(), 120);
+            say(`已打开「${d.name || '未命名'}」`);
+          }}
+          onSaved={(id) => setProjId(id)}
+          onSay={say}
+        />
+      ) : null}
 
       {preview ? (
         <PreviewDialog

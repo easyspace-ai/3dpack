@@ -4,7 +4,7 @@
  */
 
 const DB_NAME = 'packforge';
-const DB_VER = 1;
+const DB_VER = 2; // v2.8 起同一个库里有 projects 表，版本必须同步
 const STORE = 'ref';
 const KEY = 'current';
 
@@ -18,6 +18,7 @@ function openDB(): Promise<IDBDatabase> {
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
+      if (!db.objectStoreNames.contains('projects')) db.createObjectStore('projects', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
