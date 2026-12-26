@@ -922,6 +922,16 @@ input[type='range']:focus-visible { outline: none; }
   font-size: 10px; letter-spacing: 0.07em; text-transform: uppercase;
   color: var(--t4); padding-top: 4px;
 }
+.exp-mode.rec {
+  border-color: rgba(74, 158, 255, 0.42);
+  background: linear-gradient(160deg, rgba(74, 158, 255, 0.10), rgba(74, 158, 255, 0.03));
+}
+.exp-mode.rec:hover { border-color: #4a9eff; background: linear-gradient(160deg, rgba(74, 158, 255, 0.18), rgba(74, 158, 255, 0.06)); }
+.exp-mode.rec b { color: var(--t1); }
+.rec-tag {
+  margin-left: 6px; padding: 0 5px; border-radius: 4px; font-style: normal; font-size: 10px;
+  color: #9fd0ff; background: rgba(74, 158, 255, 0.18); border: 1px solid rgba(74, 158, 255, 0.4);
+}
 .dlg-note { font-size: 10.5px; line-height: 1.6; color: var(--t4); }
 .dlg-foot { display: flex; align-items: center; gap: 8px; }
 

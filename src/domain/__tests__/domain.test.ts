@@ -25,6 +25,7 @@ import { alignScale, rotatedSize } from '../refAlign';
 import { buildReport, worstClearance, type ReportMeta } from '../../io/report';
 import { bestGrid } from '../layoutFit';
 import { uniqueName } from '../../io/projectStore';
+import { kitEntries, kitReadme, safeName, type KitInput } from '../../io/deliveryKit';
 
 function first(doc: ReturnType<typeof createDoc>) {
   const pack = activePack(doc);
@@ -1158,5 +1159,77 @@ describe('工程库命名', () => {
     expect(uniqueName('未命名项目', ['未命名项目', '未命名项目 2'])).toBe('未命名项目 3');
     expect(uniqueName('  ', ['未命名项目'])).toBe('未命名项目 2');
     expect(uniqueName('A', ['B'])).toBe('A');
+  });
+});
+
+describe('出车间包', () => {
+  const base = (over: Partial<KitInput> = {}): KitInput => ({
+    project: '测试包',
+    at: '2026/12/26 21:00:00',
+    reportHtml: '<html>报告</html>',
+    dxf: '0\nSECTION',
+    printHtml: '<html>纸样</html>',
+    parts: [
+      { name: '电池包 A-铜排 1', data: new Uint8Array([1, 2, 3]) },
+      { name: '上盖板/件:2', data: new Uint8Array([4]) },
+    ],
+    bomCsv: '名称,数量\n电芯,12',
+    projectJson: '{"v":1}',
+    checks: [
+      { label: '电芯干涉', value: '无', ok: true },
+      { label: '容纳检查', value: '越界', ok: false },
+    ],
+    stat: { cells: 12, series: 12, parallel: 1, packCount: 1, bars: 13, barLen: 4206, cables: 2, size: [295, 207, 528] },
+    ...over,
+  });
+
+  it('目录结构与件数', () => {
+    const names = kitEntries(base()).map((e) => e.name);
+    expect(names).toEqual([
+      '报告/工程报告.html',
+      '图纸/展开图.dxf',
+      '图纸/汇流排纸样.html',
+      '模型/stl/电池包 A-铜排 1.stl',
+      '模型/stl/上盖板_件_2.stl',
+      'BOM.csv',
+      '工程.packproj.json',
+      '说明.txt',
+    ]);
+  });
+
+  it('没有汇流排时不放纸样', () => {
+    const names = kitEntries(base({ printHtml: null })).map((e) => e.name);
+    expect(names.some((n) => n.includes('纸样'))).toBe(false);
+  });
+
+  it('重名零件自动加序号', () => {
+    const names = kitEntries(
+      base({ parts: [
+        { name: '铜排', data: new Uint8Array([1]) },
+        { name: '铜排', data: new Uint8Array([2]) },
+      ] }),
+    ).map((e) => e.name);
+    expect(names.filter((n) => n.startsWith('模型/stl/'))).toEqual(['模型/stl/铜排.stl', '模型/stl/铜排 (2).stl']);
+  });
+
+  it('safeName 清掉路径与非法字符', () => {
+    expect(safeName('a/b:c*d?e"f<g>h|i')).toBe('a_b_c_d_e_f_g_h_i');
+    expect(safeName('   ')).toBe('未命名');
+    expect(safeName('电池包  A-铜排')).toBe('电池包 A-铜排');
+  });
+
+  it('说明.txt 写明配置与未通过项', () => {
+    const txt = kitReadme(base());
+    expect(txt).toContain('12S1P');
+    expect(txt).toContain('校验：1/2 项通过');
+    expect(txt).toContain('× 容纳检查：越界');
+    expect(txt).toContain('打印必须选「实际大小 / 100%」');
+  });
+
+  it('BOM.csv 带 UTF-8 BOM 头', () => {
+    const e = kitEntries(base()).find((x) => x.name === 'BOM.csv')!;
+    expect(e.data[0]).toBe(0xef);
+    expect(e.data[1]).toBe(0xbb);
+    expect(e.data[2]).toBe(0xbf);
   });
 });

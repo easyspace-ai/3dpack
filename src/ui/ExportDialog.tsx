@@ -2,7 +2,7 @@ import React from 'react';
 import type { Viewport } from '../view/Viewport';
 import { Button } from './fields';
 
-export type ExportKind = 'json' | 'dxf' | 'bom' | 'stl' | 'glb' | 'parts' | 'report';
+export type ExportKind = 'kit' | 'json' | 'dxf' | 'bom' | 'stl' | 'glb' | 'parts' | 'report';
 
 /**
  * 导出面板：工程 / 展开图 / BOM / 三角网格。
@@ -47,7 +47,13 @@ export function ExportDialog(props: {
     }
   };
 
-  const items: Array<{ k: ExportKind; title: string; sub: string }> = [
+  const items: Array<{ k: ExportKind; title: string; sub: string; rec?: boolean }> = [
+    {
+      k: 'kit',
+      rec: true,
+      title: '出车间包 .zip',
+      sub: '一次全出：工程报告 + 展开图 DXF + 汇流排纸样 + 分件 STL + BOM + 工程 JSON + 说明，直接发车间',
+    },
     { k: 'json', title: '工程文件 .json', sub: '含全部参数，可再导入继续编辑' },
     { k: 'dxf', title: '展开图 .dxf', sub: '箱体折弯展开 + 电芯参考线，给钣金/激光' },
     { k: 'bom', title: 'BOM .csv', sub: '电芯 / 汇流排 / 结构件清单' },
@@ -72,11 +78,11 @@ export function ExportDialog(props: {
               <button
                 key={it.k}
                 type="button"
-                className="imp-mode exp-mode"
+                className={`imp-mode exp-mode${it.rec ? ' rec' : ''}`}
                 onClick={() => void run(it.k)}
                 disabled={busy !== null}
               >
-                <b>{busy === it.k ? '导出中…' : it.title}</b>
+                <b>{busy === it.k ? '导出中…' : it.title}{it.rec ? <i className="rec-tag">推荐</i> : null}</b>
                 <em>{it.sub}</em>
               </button>
             ))}

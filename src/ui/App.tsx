@@ -8,7 +8,7 @@ import { PreviewDialog } from './PreviewDialog';
 import { TypeDialog } from './TypeDialog';
 import { NumPanel } from './NumPanel';
 import { ImportDialog } from './ImportDialog';
-import { ExportDialog } from './ExportDialog';
+import { ExportDialog, type ExportKind } from './ExportDialog';
 import { saveRef, loadRef, clearRef } from '../io/refStore';
 import { bomToCsv } from '../domain/bom';
 import { flatsToDxf } from '../io/dxf';
@@ -16,6 +16,10 @@ import { buildReport } from '../io/report';
 import { ProjectsDialog } from './ProjectsDialog';
 import { download, downloadBlob, fromProject, toProject } from '../io/project';
 import { makeZip } from '../io/zip';
+import { barsToSvg } from '../io/svg';
+import { barsPrintSheet } from '../io/printSheet';
+import { pathLength } from '../geo/bar';
+import { buildDeliveryKit } from '../io/deliveryKit';
 import { geomToStl } from '../domain/holder';
 
 const SHORTCUTS = '拖箭头阵列 · 拖角点拉伸 · 滚轮缩放 · 右键平移 · Del 删除 · Ctrl+Z 撤销 · W 接线';
@@ -379,10 +383,10 @@ export function App(): React.ReactElement {
     say(`已导出分件 ZIP：${parts.length} 件`);
   };
 
-  /** 工程报告：A4 单页（打印即 PDF），附当前装配视角截图 */
-  const onExportReport = (): void => {
+  /** 报告用的校验 8 项（报告 / 出车间包共用同一份判断） */
+  const reportChecks = (): { label: string; value: string; ok: boolean }[] => {
     const pd = der.active;
-    const checks: { label: string; value: string; ok: boolean }[] = [
+    return [
       {
         label: '拓扑自检',
         value: pd.check.ok ? '通过' : `${pd.check.problems.length} 项异常`,
@@ -400,7 +404,12 @@ export function App(): React.ReactElement {
       { label: '跨接数', value: `${pd.stats.transitions} 处`, ok: true },
       { label: '自检问题', value: der.problems.length === 0 ? '无' : `${der.problems.length} 项`, ok: der.problems.length === 0 },
     ];
-    const html = buildReport({
+  };
+
+  /** 工程报告 HTML（A4 单页，打印即 PDF） */
+  const reportHtmlOf = (): string => {
+    const pd = der.active;
+    return buildReport({
       project: doc.name || '未命名项目',
       packName: pd.pack.name || '电池包 A',
       savedAt: new Date().toLocaleString('zh-CN', { hour12: false }),
@@ -435,16 +444,71 @@ export function App(): React.ReactElement {
       bars: { count: pd.bars.length, totalLength: pd.barLength, width: pd.pack.barW },
       cables: { count: pd.cables.length, length: Math.round(pd.cables.reduce((s, c) => s + c.length, 0)) },
       balance: { wires: pd.balance.wires, length: Math.round(pd.balance.length) },
-      checks,
+      checks: reportChecks(),
       bom: der.bom,
       shot: vpRef.current?.capture(),
     });
-    download(`${doc.name || 'pack'}-工程报告.html`, html, 'text/html');
+  };
+
+  /** 汇流排 1:1 纸样 HTML；没有汇流排返回 null */
+  const printHtmlOf = (): string | null => {
+    const pd = der.active;
+    if (pd.bars.length === 0) return null;
+    const svg = barsToSvg(pd.bars, pd.pack.barW, `${doc.name || 'Pack'} 汇流排 1:1`, { labels: false });
+    return barsPrintSheet(svg, {
+      project: doc.name || '未命名项目',
+      packName: pd.pack.name || '电池包',
+      barWidth: pd.pack.barW,
+      bars: pd.bars.map((b, i) => ({ index: i + 1, kind: b.kind, length: pathLength(b.pts) })),
+    });
+  };
+
+  const onExportReport = (): void => {
+    download(`${doc.name || 'pack'}-工程报告.html`, reportHtmlOf(), 'text/html');
     say('工程报告已导出：浏览器打开 → 打印 → 另存为 PDF');
   };
 
-  const onExport = (kind: 'json' | 'dxf' | 'bom' | 'stl' | 'glb' | 'parts' | 'report'): void => {
-    if (kind === 'json') onSave();
+  /** 出车间包：报告 + 图纸 + 纸样 + 分件 STL + BOM + 工程，一次打包给车间 */
+  const onExportKit = (): void => {
+    const vp = vpRef.current;
+    if (!vp) {
+      say('视口还没准备好');
+      return;
+    }
+    const parts = vp.collectParts();
+    if (parts.length === 0) {
+      say('当前没有可导出的模型');
+      return;
+    }
+    const pd = der.active;
+    const { blob, files } = buildDeliveryKit({
+      project: doc.name || '未命名项目',
+      at: new Date().toLocaleString('zh-CN', { hour12: false }),
+      reportHtml: reportHtmlOf(),
+      dxf: flatsToDxf(der.flats, doc.name || 'PACKFORGE'),
+      printHtml: printHtmlOf(),
+      parts: parts.map((p) => ({ name: p.name, data: geomToStl(p.geom) })),
+      bomCsv: bomToCsv(der.bom),
+      projectJson: toProject(doc),
+      checks: reportChecks(),
+      stat: {
+        cells: pd.elec.cellCount,
+        series: pd.elec.series,
+        parallel: pd.elec.parallel,
+        packCount: der.packs.length,
+        bars: pd.bars.length,
+        barLen: pd.barLength,
+        cables: pd.cables.length,
+        size: [der.size.x, der.size.y, der.size.z],
+      },
+    });
+    downloadBlob(`${doc.name || 'pack'}-出车间包.zip`, blob);
+    say(`出车间包已导出：${files} 个文件（报告 / 图纸 / 纸样 / ${parts.length} 件 STL / BOM / 工程）`);
+  };
+
+  const onExport = (kind: ExportKind): void => {
+    if (kind === 'kit') onExportKit();
+    else if (kind === 'json') onSave();
     else if (kind === 'dxf') onExportDxf();
     else if (kind === 'bom') onExportBom();
     else if (kind === 'parts') onExportParts();
