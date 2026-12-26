@@ -11,6 +11,7 @@ import { barGeometry, cellBoxEdges } from '../geo/bar';
 import { buildShell, panelPlate, panelDefs } from '../geo/shell';
 import { bays } from '../domain/enclosure';
 import { cutHalf, cutLoop } from '../domain/cutshape';
+import { checkHoles } from '../domain/holeCheck';
 import { snapPanelUV, snapLabel } from '../domain/snap';
 import { mergeAll, plateWithHoles } from '../geo/box';
 import { PART_SPECS } from '../domain/parts';
@@ -730,16 +731,24 @@ export class Viewport {
     if (!enc.visible || !enc.shell.enabled) return;
     const t = Math.max(0.8, enc.shell.t);
     const defs = panelDefs(enc, t);
+    // 有冲突的孔（孔-孔 / 孔-元器件）用红框标出来，拖开就恢复蓝色
+    const holeIssues = checkHoles(enc);
+    const badCuts = new Set(
+      Object.entries(holeIssues.byCut)
+        .filter(([, list]) => list.some((i) => i.sev === 'bad'))
+        .map(([id]) => id),
+    );
     for (const c of enc.cutouts) {
       if (c.partId) continue;
       const def = defs.find((d) => d.key === c.panel);
       if (!def) continue;
       const [hu, hv] = cutHalf(c);
       const g = new THREE.Group();
+      const bad = badCuts.has(c.id);
       // 拾取面：比孔略大 6mm，好点中
       const hitGeo = new THREE.PlaneGeometry(Math.max(10, hu * 2 + 6), Math.max(10, hv * 2 + 6));
       const hitMat = new THREE.MeshBasicMaterial({
-        color: 0x6fa8ff, transparent: true, opacity: 0.1,
+        color: bad ? 0xff5a52 : 0x6fa8ff, transparent: true, opacity: bad ? 0.16 : 0.1,
         depthWrite: false, side: THREE.DoubleSide, depthTest: false,
       });
       const hit = new THREE.Mesh(hitGeo, hitMat);
@@ -752,7 +761,7 @@ export class Viewport {
       const pts = loop.map((q) => new THREE.Vector3(q[0], q[1], 0));
       const outline = new THREE.LineLoop(
         new THREE.BufferGeometry().setFromPoints(pts),
-        new THREE.LineBasicMaterial({ color: 0x5aa6ff, transparent: true, opacity: 0.95, depthTest: false }),
+        new THREE.LineBasicMaterial({ color: bad ? 0xff5a52 : 0x5aa6ff, transparent: true, opacity: 0.95, depthTest: false }),
       );
       outline.renderOrder = 995;
       g.add(outline);

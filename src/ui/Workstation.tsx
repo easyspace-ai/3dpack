@@ -421,6 +421,16 @@ export function Workstation(props: {
               <span>开孔 <b>{doc.enclosure.cutouts.filter((c) => c.panel === 'top').length}</b> 处</span>
               <span>折弯 r <b>{doc.enclosure.bend.r}</b> / K <b>{doc.enclosure.bend.k}</b></span>
             </div>
+            {der.holes.issues.length > 0 ? (
+              <div
+                className={`ws-alert${der.holes.badCount ? ' bad' : ' ok'}`}
+                title={der.holes.issues.map((i) => i.text).join('\n')}
+              >
+                {der.holes.badCount > 0
+                  ? `${der.holes.badCount} 处开孔冲突 · 出图前先处理`
+                  : `${der.holes.warnCount} 处开孔边距告警`}
+              </div>
+            ) : null}
             <p className="ws-note">
               DXF 按毫米 1:1 出：OUTLINE 外轮廓、CUT 开孔、BEND 折弯线、ANNOTATION 标注，数控切割和折弯都能直接用。
             </p>

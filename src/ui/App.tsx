@@ -1635,6 +1635,26 @@ export function App(): React.ReactElement {
               {der.elec.cellCount === 0 ? '—' : der.collisions.length > 0 ? `${der.collisions.length} 处` : '通过'}
             </span>
           </div>
+          {der.holes.issues.length > 0 ? (
+            <button
+              type="button"
+              className={`hud-cell act ${der.holes.badCount > 0 ? 'bad' : 'warn'}`}
+              title={`${der.holes.issues.map((i) => i.text).join('\n')}\n\n点一下跳到开孔列表`}
+              onClick={() => {
+                const tab = [...document.querySelectorAll<HTMLButtonElement>('.ptab')]
+                  .find((b) => /设计/.test(b.textContent ?? ''));
+                tab?.click();
+                window.setTimeout(() => {
+                  document.querySelector('.cut-list')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                }, 90);
+              }}
+            >
+              <span className="hud-k">开孔</span>
+              <span className="hud-v">
+                {der.holes.badCount > 0 ? `${der.holes.badCount} 处冲突` : `${der.holes.warnCount} 处告警`}
+              </span>
+            </button>
+          ) : null}
         </div>
         <QuickDock
           der={der}

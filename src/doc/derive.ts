@@ -8,6 +8,7 @@ import { checkCollisions } from '../domain/collision';
 import { aggregateElec, computeElec, elecConsistent } from '../domain/electrical';
 import { buildBom } from '../domain/bom';
 import { cutoutOverflow, effectiveCutouts, partHitsBox, partOverflow } from '../domain/parts';
+import { checkHoles, type HoleCheckResult } from '../domain/holeCheck';
 import { buildBalance, type BalanceResult } from '../domain/balance';
 import { bmsAutoSpot, faceLabel, type BmsSpot } from '../domain/bmsPlace';
 import { useStore } from './store';
@@ -101,6 +102,8 @@ export interface Derived {
   flat: Flat;
   /** 手绘开孔 + 元器件联动开孔 */
   cutouts: Cutout[];
+  /** 开孔冲突（孔-孔 / 孔-元器件 / 孔-折弯边） */
+  holes: HoleCheckResult;
   collisions: CollisionPair[];
   bom: BomRow[];
   fit: Fit;
@@ -241,6 +244,12 @@ export function derive(doc: Doc): Derived {
   for (const c of doc.enclosure.cutouts.filter((q) => !q.partId)) {
     if (cutoutOverflow(doc.enclosure, c) > 0) problems.push(`开孔「${c.label}」超出所在面板边框`);
   }
+  const holes = checkHoles(doc.enclosure);
+  for (const it of holes.issues.filter((i) => i.sev === 'bad')) problems.push(it.text);
+  if (holes.warnCount > 0) {
+    const first = holes.issues.find((i) => i.sev === 'warn');
+    problems.push(`${holes.warnCount} 处开孔边距告警（${first ? first.text : ''}）`);
+  }
   if (!elecConsistent(packs.map((p) => p.elec)) && packs.length > 1) {
     problems.push('各包串数不一致，无法直接并联');
   }
@@ -253,6 +262,7 @@ export function derive(doc: Doc): Derived {
     flats,
     flat,
     cutouts,
+    holes,
     collisions,
     bom,
     fit,

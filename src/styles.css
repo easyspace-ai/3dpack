@@ -419,6 +419,15 @@ button { cursor: pointer; }
   .hud-cell:nth-child(4) { display: none; }
 }
 .hud-cell.brand .hud-v { color: #a9c8ff; }
+/* 可点的 HUD 格（开孔冲突 → 跳到开孔列表） */
+.hud-cell.act {
+  border: none; border-right: 1px solid var(--line-soft);
+  background: transparent; cursor: pointer; text-align: left;
+  font: inherit; color: inherit;
+}
+.hud-cell.act:hover { background: rgba(242, 104, 111, 0.1); }
+.hud-cell.act.bad .hud-v { color: var(--bad); }
+.hud-cell.act.warn .hud-v { color: var(--warn); }
 
 /* 面板开关（紧凑态浮在画布右上） */
 .panel-tg {
@@ -1684,6 +1693,31 @@ input[type='range']:focus-visible { outline: none; }
 .lib-unit { display: inline-flex; margin-left: auto; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
 .lib-unit button { height: 20px; padding: 0 6px; border: none; background: transparent; font-size: 9px; color: var(--t4); }
 .lib-unit button.on { background: rgba(90, 146, 255, 0.2); color: #cfe2ff; }
+
+/* 开孔冲突（v4.6）：孔-孔 / 孔-元器件 / 孔-折弯边 */
+.hole-sum {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 6px 8px; margin-bottom: 5px;
+  border-radius: var(--r); border: 1px solid rgba(242, 180, 85, 0.38);
+  background: var(--warn-weak);
+}
+.hole-sum b { font-size: 10.5px; color: var(--warn); font-weight: 600; }
+.hole-sum span { font-size: 9.5px; color: var(--t4); }
+.hole-sum.bad { border-color: rgba(242, 104, 111, 0.42); background: var(--bad-weak); }
+.hole-sum.bad b { color: var(--bad); }
+.cut-card.bad, .part-card.bad { border-color: rgba(242, 104, 111, 0.5); background: rgba(242, 104, 111, 0.06); }
+.cut-issue {
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 4px 6px; border-radius: 5px;
+  background: var(--warn-weak); border: 1px solid rgba(242, 180, 85, 0.3);
+  font-size: 9.5px; line-height: 1.35; color: var(--warn);
+}
+.cut-issue.bad { background: var(--bad-weak); border-color: rgba(242, 104, 111, 0.34); color: var(--bad); }
+.cut-issue button.mini {
+  align-self: flex-start; height: 19px; padding: 0 7px; margin-top: 1px;
+  border-radius: 5px; border: 1px solid currentColor; background: transparent;
+  color: inherit; font-size: 9.5px; white-space: nowrap;
+}
 
 @media (max-width: 1180px) {
   .dock { display: none; }

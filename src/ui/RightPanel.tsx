@@ -591,7 +591,7 @@ export function RightPanel(props: {
       <Section title="元器件" tab="design" hint={`${doc.enclosure.parts.length} 件 · 联动开孔`}>
         <div className="part-list">
           {doc.enclosure.parts.map((p) => (
-            <div key={p.id} className="part-card">
+            <div key={p.id} className={`part-card${(der.holes.byPart[p.id] ?? []).length ? ' bad' : ''}`}>
               <div className="part-head">
                 <i className="part-dot" style={{ background: PART_SPECS[p.kind].color }} />
                 <input className="cut-label" value={p.label} onChange={(e) => st.updatePart(p.id, { label: e.target.value })} />
@@ -617,6 +617,13 @@ export function RightPanel(props: {
                 <input type="checkbox" checked={p.cut} onChange={(e) => st.updatePart(p.id, { cut: e.target.checked })} />
                 联动开孔
               </label>
+              {(der.holes.byPart[p.id] ?? []).length > 0 ? (
+                <div className="cut-issue bad">
+                  {(der.holes.byPart[p.id] ?? []).map((it) => (
+                    <span key={it.key}>{it.text}</span>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ))}
           {doc.enclosure.parts.length === 0 ? <div className="empty">还没有元器件</div> : null}
@@ -630,10 +637,22 @@ export function RightPanel(props: {
         <p className="tip">贴在选定面板上，勾了「联动开孔」就自动在钣金件上开洞，DXF / BOM 同步；也能直接在 3D 里拖元器件改 u/v（拖过 4px 才起拖，中途 Esc 取消）。</p>
       </Section>
 
-      <Section title="组件开孔" tab="design" hint={`${der.cutouts.length} 处（含联动 ${der.cutouts.length - doc.enclosure.cutouts.filter((c) => !c.partId).length}）`}>
+      <Section
+        title="组件开孔"
+        tab="design"
+        hint={der.holes.badCount
+          ? `${der.holes.badCount} 处冲突`
+          : `${der.cutouts.length} 处（含联动 ${der.cutouts.length - doc.enclosure.cutouts.filter((c) => !c.partId).length}）`}
+      >
+        {der.holes.issues.length > 0 ? (
+          <div className={`hole-sum${der.holes.badCount ? ' bad' : ''}`}>
+            <b>{der.holes.badCount ? `${der.holes.badCount} 处开孔冲突` : `${der.holes.warnCount} 处边距告警`}</b>
+            <span>出图前处理掉，否则钣金切出来就是废件</span>
+          </div>
+        ) : null}
         <div className="cut-list">
           {doc.enclosure.cutouts.filter((c) => !c.partId).map((c) => (
-            <div key={c.id} className="cut-card">
+            <div key={c.id} className={`cut-card${(der.holes.byCut[c.id] ?? []).some((i) => i.sev === 'bad') ? ' bad' : ''}`}>
               <div className="cut-row">
                 <span className="cut-panel">{PANEL_LABEL[c.panel]}</span>
                 <input
@@ -687,6 +706,14 @@ export function RightPanel(props: {
                     <button type="button" className="mini wide" title="按宽高重排成梯形" onClick={() => st.updateCutout(c.id, { poly: polyPreset('trap', c) }, '套用梯形')}>梯形</button>
                     <button type="button" className="mini wide" title="按宽高重排成矩形四点" onClick={() => st.updateCutout(c.id, { poly: polyPreset('box', c) }, '套用矩形')}>矩形</button>
                   </div>
+                </div>
+              ) : null}
+              {(der.holes.byCut[c.id] ?? []).length > 0 ? (
+                <div className={`cut-issue${(der.holes.byCut[c.id] ?? []).some((i) => i.sev === 'bad') ? ' bad' : ''}`}>
+                  {(der.holes.byCut[c.id] ?? []).map((it) => (
+                    <span key={it.key}>{it.text}</span>
+                  ))}
+                  <button type="button" className="mini" onClick={() => st.removeCutout(c.id)}>删掉这个孔</button>
                 </div>
               ) : null}
             </div>
