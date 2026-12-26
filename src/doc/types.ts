@@ -67,10 +67,15 @@ export interface Cutout {
   panel: PanelKey;
   /** 由元器件联动生成时，记录来源（只读，随元器件删除） */
   partId?: string;
-  kind: 'rect' | 'circle';
+  /** rect 矩形 / rrect 圆角矩形 / circle 圆孔 / poly 自定义多边形 */
+  kind: 'rect' | 'rrect' | 'circle' | 'poly';
   w: number;
   h: number;
   r: number;
+  /** 圆角矩形的圆角半径 */
+  cr?: number;
+  /** 多边形顶点（相对孔心的局部坐标，按顺序自动闭合） */
+  poly?: Vec2[];
   /** 面板局部坐标（相对面板中心；u 沿面板宽、v 沿面板高） */
   uv: Vec2;
   label: string;

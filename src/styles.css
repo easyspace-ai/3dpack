@@ -1032,3 +1032,13 @@ input[type='range']:focus-visible { outline: none; }
 }
 .mini.wide:hover { border-color: var(--accent-line); color: #b9d2ff; background: var(--accent-weak); }
 /* 开孔手柄在 3D 里是蓝色描边框，hover 提示可拖 */
+
+/* ───────────── v1.6：多边形开孔顶点编辑 ───────────── */
+.cut-pts { display: flex; flex-direction: column; gap: 3px; padding-top: 3px; border-top: 1px dashed var(--line-soft); }
+.cut-pt { display: flex; align-items: center; gap: 5px; }
+.cut-pt .cut-num .mini-inp { width: 40px; }
+.cut-idx {
+  width: 15px; height: 15px; flex: 0 0 15px; display: grid; place-items: center;
+  font-size: 9px; color: var(--t4); background: var(--s3); border-radius: 4px;
+}
+.cut-card .cut-row .mini.wide { height: 20px; padding: 0 6px; }

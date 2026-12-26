@@ -3,6 +3,7 @@ import { activePack, createDoc, createPack, normalizePack, normalizeType, typeOf
 import { derive } from '../../doc/derive';
 import { buildArrayCells, orderCells, pitch, renumber, packBBox, termHalf, termSizeOf, terminals, unionBBox } from '../layout';
 import { cutoutOverflow, effectiveCutouts, defaultPart } from '../parts';
+import { appendPolyPoint, cutHalf, cutLoop, polyPreset, removePolyPoint, retargetCut, setPolyPoint } from '../cutshape';
 import { buildTopology, checkTopology } from '../routing';
 import { aggregateElec, computeElec } from '../electrical';
 import { bays, bendAllowance, cellRefs, fitCheck, unfold, unfoldParts } from '../enclosure';
@@ -764,5 +765,67 @@ describe('v1.3 打印支架 STL / 平台拆分 / ZIP', () => {
     const ca = a[0].reduce((s2, p) => [s2[0] + p[0] / a[0].length, s2[1] + p[1] / a[0].length], [0, 0]);
     const cb = b[0].reduce((s2, p) => [s2[0] + p[0] / b[0].length, s2[1] + p[1] / b[0].length], [0, 0]);
     expect(Math.abs(cb[0] - ca[0]) + Math.abs(cb[1] - ca[1])).toBeGreaterThan(30);
+  });
+  it('开孔 4 种形状：轮廓同一来源（矩形/圆角矩形/圆孔/多边形）', () => {
+    const doc = createDoc();
+    const enc = doc.enclosure;
+    enc.shell.enabled = true;
+    const base = { id: 'k', panel: 'front' as const, w: 60, h: 40, r: 0, uv: [0, 0] as [number, number], label: '异形' };
+    const rect = { ...base, kind: 'rect' as const };
+    const rrect = { ...base, kind: 'rrect' as const, cr: 8 };
+    const cir = { ...base, kind: 'circle' as const, r: 25 };
+    const poly = { ...base, kind: 'poly' as const, poly: polyPreset('L', { ...base, kind: 'rect' } as never) };
+    for (const c of [rect, rrect, cir, poly]) {
+      const loop = cutLoop(c);
+      expect(loop.length).toBeGreaterThanOrEqual(4);
+      const [hu, hv] = cutHalf(c);
+      for (const [u, v] of loop) {
+        expect(Math.abs(u)).toBeLessThanOrEqual(hu + 0.01);
+        expect(Math.abs(v)).toBeLessThanOrEqual(hv + 0.01);
+      }
+    }
+    // 圆角矩形：顶点数多于矩形，且包围盒不变
+    expect(cutLoop(rrect).length).toBeGreaterThan(4);
+    expect(cutHalf(rrect)[0]).toBeCloseTo(30, 6);
+    // 圆孔按半径
+    expect(cutHalf(cir)).toEqual([25, 25]);
+    // 多边形：轮廓就是用户顶点
+    expect(cutLoop(poly)).toHaveLength(poly.poly!.length);
+  });
+
+  it('多边形开孔：顶点编辑 / 加删点 / 展开图与 DXF 同源', () => {
+    const doc = createDoc();
+    const enc = doc.enclosure;
+    enc.shell.enabled = true;
+    const cut = {
+      id: 'p1', panel: 'top' as const, kind: 'poly' as const, w: 80, h: 60, r: 0,
+      uv: [0, 0] as [number, number], label: 'L 形孔', poly: polyPreset('L', { w: 80, h: 60 } as never),
+    };
+    expect(cut.poly).toHaveLength(6);
+    const moved = setPolyPoint(cut as never, 0, 0, -50);
+    expect(moved[0][0]).toBe(-50);
+    expect(appendPolyPoint(cut as never)).toHaveLength(7);
+    expect(removePolyPoint(cut as never, 0)).toHaveLength(5);
+    expect(removePolyPoint({ ...cut, poly: polyPreset('trap', { w: 80, h: 60 } as never) } as never, 0)).toHaveLength(3);
+    // 只剩 3 点时不再删（三角形是下限）
+    expect(removePolyPoint({ ...cut, poly: polyPreset('trap', { w: 80, h: 60 } as never) } as never, 0)).toHaveLength(3);
+    // 展开图孔环 = 多边形顶点数（DXF 也读这份 holes）
+    enc.cutouts = [cut as never];
+    const flat = unfoldParts(enc, effectiveCutouts(enc))[0];
+    expect(flat.holes[0]).toHaveLength(6);
+    // 越界：多边形按顶点包围盒算
+    const far = { ...cut, uv: [enc.w / 2, 0] as [number, number] };
+    expect(cutoutOverflow(enc, far as never)).toBeGreaterThan(0);
+  });
+
+  it('切换开孔形状不会产生 0 尺寸（尺寸在形状间搬运）', () => {
+    const rect = { id: 'a', panel: 'front' as const, kind: 'rect' as const, w: 80, h: 40, r: 0, uv: [0, 0] as [number, number], label: 'x' };
+    const cir = retargetCut(rect as never, 'circle') as { r: number };
+    expect(cir.r).toBeGreaterThan(0);
+    const back = retargetCut({ ...rect, kind: 'circle', r: 30 } as never, 'rect') as { w: number; h: number };
+    expect(back.w).toBeGreaterThan(0);
+    expect(back.h).toBeGreaterThan(0);
+    const asPoly = retargetCut(rect as never, 'poly') as { poly: number[][] };
+    expect(asPoly.poly.length).toBe(4);
   });
 });

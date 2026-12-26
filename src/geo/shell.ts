@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Cutout, Enclosure, PanelKey, Vec2 } from '../doc/types';
 import { plateWithHoles, mergeAll } from './box';
 import { bays, extPanelKey } from '../domain/enclosure';
+import { cutLoop } from '../domain/cutshape';
 
 interface PanelDef {
   key: PanelKey;
@@ -33,24 +34,8 @@ function holesFor(cutouts: Cutout[], key: PanelKey): Vec2[][] {
   const out: Vec2[][] = [];
   for (const c of cutouts) {
     if (c.panel !== key) continue;
-    if (c.kind === 'circle') {
-      const loop: Vec2[] = [];
-      const seg = 40;
-      for (let i = 0; i < seg; i += 1) {
-        const a = (i / seg) * Math.PI * 2;
-        loop.push([c.uv[0] + Math.cos(a) * c.r, c.uv[1] + Math.sin(a) * c.r]);
-      }
-      out.push(loop);
-    } else {
-      const hw = c.w / 2;
-      const hh = c.h / 2;
-      out.push([
-        [c.uv[0] - hw, c.uv[1] - hh],
-        [c.uv[0] + hw, c.uv[1] - hh],
-        [c.uv[0] + hw, c.uv[1] + hh],
-        [c.uv[0] - hw, c.uv[1] + hh],
-      ]);
-    }
+    const loop = cutLoop(c);
+    out.push(loop.map((p) => [p[0] + c.uv[0], p[1] + c.uv[1]] as Vec2));
   }
   return out;
 }

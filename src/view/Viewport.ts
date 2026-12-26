@@ -9,6 +9,7 @@ import { buildCellGeometry, cellSig, createNumberMesh, tileOf, type CellGeo, typ
 import { barGeometry, cellBoxEdges } from '../geo/bar';
 import { buildShell, panelPlate, panelDefs } from '../geo/shell';
 import { bays } from '../domain/enclosure';
+import { cutHalf, cutLoop } from '../domain/cutshape';
 import { mergeAll, plateWithHoles } from '../geo/box';
 import { PART_SPECS } from '../domain/parts';
 import { cellFootprint, numberLift, numberShiftZ, pitch, termHalf } from '../domain/layout';
@@ -640,8 +641,7 @@ export class Viewport {
       if (c.partId) continue;
       const def = defs.find((d) => d.key === c.panel);
       if (!def) continue;
-      const hu = c.kind === 'circle' ? c.r : c.w / 2;
-      const hv = c.kind === 'circle' ? c.r : c.h / 2;
+      const [hu, hv] = cutHalf(c);
       const g = new THREE.Group();
       // 拾取面：比孔略大 6mm，好点中
       const hitGeo = new THREE.PlaneGeometry(Math.max(10, hu * 2 + 6), Math.max(10, hv * 2 + 6));
@@ -654,17 +654,13 @@ export class Viewport {
       hit.userData.cut = { id: c.id, key: c.panel };
       g.add(hit);
       // 蓝色描边：与真实孔边重合，看得见孔在哪
-      const shape = c.kind === 'circle'
-        ? new THREE.RingGeometry(Math.max(0.6, c.r - 0.8), c.r, 48)
-        : new THREE.EdgesGeometry(new THREE.PlaneGeometry(Math.max(3, c.w), Math.max(3, c.h)));
-      const outline = c.kind === 'circle'
-        ? new THREE.Mesh(shape, new THREE.MeshBasicMaterial({
-          color: 0x4d9bff, transparent: true, opacity: 0.95,
-          depthWrite: false, depthTest: false, side: THREE.DoubleSide,
-        }))
-        : new THREE.LineSegments(shape, new THREE.LineBasicMaterial({
-          color: 0x5aa6ff, transparent: true, opacity: 0.95, depthTest: false,
-        }));
+      // 轮廓统一取 cutLoop：矩形 / 圆角矩形 / 圆孔 / 多边形一套画法
+      const loop = cutLoop(c);
+      const pts = loop.map((q) => new THREE.Vector3(q[0], q[1], 0));
+      const outline = new THREE.LineLoop(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color: 0x5aa6ff, transparent: true, opacity: 0.95, depthTest: false }),
+      );
       outline.renderOrder = 995;
       g.add(outline);
       const z = t / 2 + 2;
@@ -719,7 +715,7 @@ export class Viewport {
       const c = enc.cutouts.find((x) => x.id === id);
       if (!c) return;
       uv = [c.uv[0], c.uv[1]];
-      half = c.kind === 'circle' ? [c.r, c.r] : [c.w / 2, c.h / 2];
+      half = cutHalf(c);
       zLocal = t / 2 + 2;
     } else {
       const p = enc.parts.find((x) => x.id === id);

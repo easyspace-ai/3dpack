@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Derived } from '../doc/derive';
 import type { Cutout, PanelKey, Part, PartKind, RouteCorner } from '../doc/types';
+import { appendPolyPoint, polyPreset, removePolyPoint, retargetCut, setPolyPoint } from '../domain/cutshape';
 import { useStore } from '../doc/store';
 import { activePack } from '../doc/defaults';
 import { bendAllowance, EXT_SIDE_LABEL, PANEL_LABEL } from '../domain/enclosure';
@@ -485,32 +486,51 @@ export function RightPanel(props: {
                 <select
                   className="mini-sel"
                   value={c.kind}
-                  onChange={(e) => {
-                    const kind = e.target.value as Cutout['kind'];
-                    // 圆↔方切换时把尺寸搬过去，避免出现 0 尺寸的孔
-                    st.updateCutout(c.id, kind === 'circle'
-                      ? { kind, r: Math.max(2, Math.round(Math.max(c.w, c.h) / 2)) }
-                      : { kind, w: Math.max(4, Math.round(c.r * 2)), h: Math.max(4, Math.round(c.r * 2)) });
-                  }}
+                  onChange={(e) => st.updateCutout(c.id, retargetCut(c, e.target.value as Cutout['kind']), '切换开孔形状')}
                 >
                   <option value="rect">矩形</option>
+                  <option value="rrect">圆角矩形</option>
                   <option value="circle">圆孔</option>
+                  <option value="poly">多边形</option>
                 </select>
                 <button type="button" className="mini del" onClick={() => st.removeCutout(c.id)}>×</button>
               </div>
               <div className="cut-row">
-                {c.kind === 'rect' ? (
+                {c.kind === 'circle' ? (
+                  <label className="cut-num">R<input className="mini-inp" value={c.r} onChange={(e) => st.updateCutout(c.id, { r: Number(e.target.value) || 0 })} /></label>
+                ) : c.kind === 'poly' ? (
+                  <span className="cut-num">顶点 {c.poly?.length ?? 0}</span>
+                ) : (
                   <>
                     <label className="cut-num">宽<input className="mini-inp" value={c.w} onChange={(e) => st.updateCutout(c.id, { w: Number(e.target.value) || 0 })} /></label>
                     <label className="cut-num">高<input className="mini-inp" value={c.h} onChange={(e) => st.updateCutout(c.id, { h: Number(e.target.value) || 0 })} /></label>
+                    {c.kind === 'rrect' ? (
+                      <label className="cut-num">圆角<input className="mini-inp" value={c.cr ?? 0} onChange={(e) => st.updateCutout(c.id, { cr: Number(e.target.value) || 0 })} /></label>
+                    ) : null}
                   </>
-                ) : (
-                  <label className="cut-num">R<input className="mini-inp" value={c.r} onChange={(e) => st.updateCutout(c.id, { r: Number(e.target.value) || 0 })} /></label>
                 )}
                 <label className="cut-num">u<input className="mini-inp" value={c.uv[0]} onChange={(e) => st.updateCutout(c.id, { uv: [Number(e.target.value) || 0, c.uv[1]] }, '移动开孔')} /></label>
                 <label className="cut-num">v<input className="mini-inp" value={c.uv[1]} onChange={(e) => st.updateCutout(c.id, { uv: [c.uv[0], Number(e.target.value) || 0] }, '移动开孔')} /></label>
                 <button type="button" className="mini wide" title="回到板面中心" onClick={() => st.updateCutout(c.id, { uv: [0, 0] }, '开孔居中')}>居中</button>
               </div>
+              {c.kind === 'poly' ? (
+                <div className="cut-pts">
+                  {(c.poly ?? []).map((pt, i) => (
+                    <div key={i} className="cut-pt">
+                      <span className="cut-idx">{i + 1}</span>
+                      <label className="cut-num">u<input className="mini-inp" value={pt[0]} onChange={(e) => st.updateCutout(c.id, { poly: setPolyPoint(c, i, 0, Number(e.target.value) || 0) }, '改多边形顶点')} /></label>
+                      <label className="cut-num">v<input className="mini-inp" value={pt[1]} onChange={(e) => st.updateCutout(c.id, { poly: setPolyPoint(c, i, 1, Number(e.target.value) || 0) }, '改多边形顶点')} /></label>
+                      <button type="button" className="mini del" title="删除这个顶点" onClick={() => st.updateCutout(c.id, { poly: removePolyPoint(c, i) }, '删除顶点')}>×</button>
+                    </div>
+                  ))}
+                  <div className="cut-row">
+                    <button type="button" className="mini wide" onClick={() => st.updateCutout(c.id, { poly: appendPolyPoint(c) }, '加顶点')}>+ 顶点</button>
+                    <button type="button" className="mini wide" title="按宽高重排成 L 形" onClick={() => st.updateCutout(c.id, { poly: polyPreset('L', c) }, '套用 L 形')}>L 形</button>
+                    <button type="button" className="mini wide" title="按宽高重排成梯形" onClick={() => st.updateCutout(c.id, { poly: polyPreset('trap', c) }, '套用梯形')}>梯形</button>
+                    <button type="button" className="mini wide" title="按宽高重排成矩形四点" onClick={() => st.updateCutout(c.id, { poly: polyPreset('box', c) }, '套用矩形')}>矩形</button>
+                  </div>
+                </div>
+              ) : null}
             </div>
           ))}
           {doc.enclosure.cutouts.filter((c) => !c.partId).length === 0 ? <div className="empty">还没有手绘开孔</div> : null}
@@ -520,7 +540,7 @@ export function RightPanel(props: {
             <Button key={p} kind="ghost" onClick={() => st.addCutout(p)}>{PANEL_LABEL[p]}+</Button>
           ))}
         </div>
-        <p className="tip">u/v = 孔心相对板面中心的偏移（mm，u 沿板宽、v 沿板高），也能直接在 3D 里拖蓝色开孔框移动；越界会在校验里报。</p>
+        <p className="tip">4 种形状：矩形 / 圆角矩形 / 圆孔 / 多边形（顶点可逐个改，或一键套 L 形·梯形）。u/v = 孔心相对板面中心的偏移（mm，u 沿板宽、v 沿板高），也能直接在 3D 里拖蓝色开孔框移动；越界会在校验里报。</p>
       </Section>
 
       <Section title="校验" tab="data" hint={der.problems.length ? `${der.problems.length} 项` : '通过'}>

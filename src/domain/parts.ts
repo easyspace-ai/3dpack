@@ -1,4 +1,5 @@
 import type { Cutout, Enclosure, PanelKey, Part, PartKind } from '../doc/types';
+import { cutHalf } from './cutshape';
 
 export interface PartSpec {
   label: string;
@@ -98,8 +99,7 @@ export function cutoutOverflow(enc: Enclosure, c: Cutout): number {
     bottom: [enc.w / 2, enc.d / 2],
   };
   const [hw, hh] = half[c.panel];
-  const hu = c.kind === 'circle' ? c.r : c.w / 2;
-  const hv = c.kind === 'circle' ? c.r : c.h / 2;
+  const [hu, hv] = cutHalf(c);
   const dx = Math.abs(c.uv[0]) + hu - hw;
   const dy = Math.abs(c.uv[1]) + hv - hh;
   return Math.max(0, dx, dy);

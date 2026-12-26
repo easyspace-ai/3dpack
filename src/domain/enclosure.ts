@@ -1,5 +1,6 @@
 import type { CellType, Cutout, Enclosure, ExtSide, Flat, FlatPanel, Pack, PanelKey, Vec2 } from '../doc/types';
 import { unionBBox } from './layout';
+import { cutLoop } from './cutshape';
 
 export interface PackRef {
   pack: Pack;
@@ -229,25 +230,7 @@ export function unfold(enc: Enclosure, cutouts: Cutout[]): Flat {
     if (!p) continue;
     const cx = p.x + p.w / 2 + c.uv[0];
     const cy = p.y + p.h / 2 + c.uv[1];
-    if (c.kind === 'circle') {
-      const r = Math.max(0.5, c.r);
-      const loop: Vec2[] = [];
-      const seg = 48;
-      for (let i = 0; i < seg; i += 1) {
-        const a = (i / seg) * Math.PI * 2;
-        loop.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
-      }
-      holes.push(loop);
-    } else {
-      const hw = Math.max(0.5, c.w / 2);
-      const hh = Math.max(0.5, c.h / 2);
-      holes.push([
-        [cx - hw, cy - hh],
-        [cx + hw, cy - hh],
-        [cx + hw, cy + hh],
-        [cx - hw, cy + hh],
-      ]);
-    }
+    holes.push(cutLoop(c).map((q) => [cx + q[0], cy + q[1]] as Vec2));
   }
 
   return {

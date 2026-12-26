@@ -1491,3 +1491,27 @@ v1.0 解决的是「东西挪到哪」，v1.2 解决的是「看起来是不是�
 - `tsc --noEmit` 干净、`npm run build` 通过、`npm run verify:step` **5/5 PASS**。
 - 真机（内置浏览器，dev 5178）实测链路：蓝色环形手柄在左侧板上可见 → 从手柄处拖 39px → 落库 `uv: [0,30] → [-29.8, -0.5]`，提示条「开孔已移到 u=-29.8 v=-0.5 mm」；元器件拖动同样落库。
 - 截图：`docs/shots/ui-v15-handle.png`（左侧板上的蓝色开孔手柄）、`docs/shots/ui-v15-cutout.png`（开孔卡片：面板 / 名称 / 形状 + R·u·v·居中，以及顺带修好的预设批量行）。
+
+## 31. v1.6：开孔异形轮廓（矩形 / 圆角矩形 / 圆孔 / 多边形）
+
+### 31.1 之前只有两种形状，视频里的「异形」复刻不出来
+`Cutout.kind` 原本只有 `rect` / `circle`，接插件、法兰、L 形避让口这类真实开孔画不出来。更麻烦的是孔环在三处各写了一遍（3D 打孔 `geo/shell.ts`、展开图 `domain/enclosure.ts`、越界判定 `domain/parts.ts`），再加形状就得改三份，迟早不一致。
+
+### 31.2 一个轮廓来源：`domain/cutshape.ts`
+- `cutLoop(c)` → 以孔心为原点的闭合轮廓（局部坐标）：矩形 4 点、圆角矩形按四角圆弧各 6 段展开、圆孔 48 段（r > 60 用 64 段）、多边形直接用用户顶点。
+- `cutHalf(c)` → 轮廓包围盒半尺寸，拖动夹取与越界判定共用。
+- `retargetCut(c, kind)` → 切形状时搬尺寸：圆孔 ↔ 矩形换算宽高/半径，转多边形时圆孔取 12 边形、其余先给四点矩形（不再照抄几十个离散点）。
+- `setPolyPoint / appendPolyPoint / removePolyPoint / polyPreset('box'|'L'|'trap')` → 顶点编辑纯函数，UI 直接调。
+- 于是 `geo/shell.ts` 的 `holesFor()`、`enclosure.ts` 的展开孔环、`parts.ts` 的 `cutoutOverflow()` 全部改成读同一份 loop，**3D 打孔 / 展开图 / DXF / 2D 预览天生一致**。
+
+### 31.3 3D 手柄改通用折线
+`Viewport.rebuildCutHandles()` 里原来按形状分支（圆用 `RingGeometry`、方用 `EdgesGeometry`），现在统一 `THREE.LineLoop`（`LineBasicMaterial`，`depthTest:false`、`renderOrder 995`），拾取面按 `cutHalf()` 的包围盒外扩 6mm。多边形、圆角矩形的蓝框和真实孔边完全重合。
+
+### 31.4 右侧面板
+「组件开孔」形状下拉 4 项（矩形 / 圆角矩形 / 圆孔 / 多边形），第二行按形状给字段：矩形→宽/高，圆角矩形→宽/高/圆角，圆孔→R，多边形→顶点数；u / v / 居中始终在。选多边形时多一块顶点表：每行 `序号 + u + v + ×`，底部「+ 顶点 / L 形 / 梯形 / 矩形」——`+ 顶点`在最长的边中点插点，三个预设按当前宽高重排。
+
+### 31.5 测试与验收
+- 新增 3 条：①4 种形状的 loop 都落在自身包围盒内、圆角矩形点数 > 4、多边形 loop 等于用户顶点；②多边形顶点编辑 / 加删点（3 点是下限）/ 展开图孔环顶点数一致 / 越界按顶点包围盒；③形状互转不产生 0 尺寸。基线 **58 passed**。
+- `tsc --noEmit` 干净、`npm run build` 通过、`npm run verify:step` **5/5 PASS**。
+- 真机（内置浏览器，dev 5178）：前面板 120×70 / 圆角 18 的孔在展开图里是带圆角的矩形，切多边形套 L 形后展开图与 3D 蓝框都变成 L（缺口在右上），左侧板上航插孔（圆）+ L 形孔并排显示正常。
+- 截图：`docs/shots/ui-v16-poly-3d.png`（左侧板 L 形蓝色手柄）、`docs/shots/ui-v16-poly-2d.png`（展开图里圆孔 + L 形孔）。
