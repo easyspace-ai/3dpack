@@ -14,6 +14,8 @@ import { bomToCsv } from '../domain/bom';
 import { flatsToDxf } from '../io/dxf';
 import { buildReport } from '../io/report';
 import { ProjectsDialog } from './ProjectsDialog';
+import { InspectDialog } from './InspectDialog';
+import { buildInspection } from '../domain/inspect';
 import { download, downloadBlob, fromProject, toProject } from '../io/project';
 import { makeZip } from '../io/zip';
 import { barsToSvg } from '../io/svg';
@@ -59,10 +61,14 @@ export function App(): React.ReactElement {
   const [busy, setBusy] = React.useState('');
   /** 我的工程（本机方案库） */
   const [projOpen, setProjOpen] = React.useState(false);
+  const [inspOpen, setInspOpen] = React.useState(false);
   const [projId, setProjId] = React.useState<string | null>(null);
   const dragType = React.useRef<string | null>(null);
   const lastHint = React.useRef('');
   const [keysOpen, setKeysOpen] = React.useState(false);
+  /** 体检：错误 + 提醒的条数（严重项都算待处理） */
+  const insp = React.useMemo(() => buildInspection(der, doc), [der, doc]);
+  const inspBad = insp.filter((i) => i.level !== 'ok').length;
   /** 板面拖动的「待确认」条：松手后浮在画布底部，确定才落库 */
   const [dragBar, setDragBar] = React.useState<
     { kind: 'cut' | 'part'; label: string; uv: [number, number] } | null
@@ -1108,9 +1114,15 @@ export function App(): React.ReactElement {
         <span className="spacer" />
         {selection.length > 0 ? <span className="st-chip on">已选 {selection.length}</span> : null}
         {online ? null : <span className="st-chip off" title="已离线：页面与工程都在本机，照常编辑和导出">离线可用</span>}
-        <span className={der.collisions.length > 0 ? 'st-chip bad' : 'st-chip ok'}>
+        <button
+          type="button"
+          className={`st-chip lb ${inspBad > 0 ? 'bad' : 'ok'}`}
+          title="体检：装配 / 结构 / 电气 / 走线 / 出图 全部检查项"
+          onClick={() => setInspOpen(true)}
+        >
           {der.collisions.length > 0 ? `${der.collisions.length} 处干涉` : '无干涉'}
-        </span>
+          <em>{inspBad > 0 ? ` · ${inspBad} 项待处理` : ' · 体检通过'}</em>
+        </button>
         <span className="st-sep" />
         <span>{kb()}</span>
         <span className="st-sep" />
@@ -1126,6 +1138,10 @@ export function App(): React.ReactElement {
         <span className="st-sep" />
         <span><b>{der.elec.energyKwh}</b> kWh</span>
       </footer>
+
+      {inspOpen ? (
+        <InspectDialog doc={doc} der={der} onClose={() => setInspOpen(false)} onToast={say} />
+      ) : null}
 
       {projOpen ? (
         <ProjectsDialog

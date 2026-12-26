@@ -26,6 +26,7 @@ import { buildReport, worstClearance, type ReportMeta } from '../../io/report';
 import { bestGrid } from '../layoutFit';
 import { uniqueName } from '../../io/projectStore';
 import { kitEntries, kitReadme, safeName, type KitInput } from '../../io/deliveryKit';
+import { buildInspection, inspectSummary } from '../inspect';
 
 function first(doc: ReturnType<typeof createDoc>) {
   const pack = activePack(doc);
@@ -1231,5 +1232,50 @@ describe('出车间包', () => {
     expect(e.data[0]).toBe(0xef);
     expect(e.data[1]).toBe(0xbb);
     expect(e.data[2]).toBe(0xbf);
+  });
+});
+
+describe('体检中心', () => {
+  it('默认 12 芯方案通过关键项', () => {
+    const doc = createDoc();
+    const items = buildInspection(derive(doc), doc);
+    const byId = new Map(items.map((i) => [i.id, i]));
+    expect(byId.get('noCells')).toBeUndefined();
+    expect(byId.get('cells')!.title).toContain('12 颗电芯');
+    expect(byId.get('collision')!.level).toBe('ok');
+    expect(byId.get('fit')!.level).toBe('ok');
+    expect(byId.get('bars')!.level).toBe('ok');
+    expect(byId.get('poles')!.title).toContain('总正 #1');
+    // 默认单芯内阻 15 mΩ 会让压降超 5%，体检必须点出来而不是静默通过
+    expect(byId.get('load')!.level).toBe('warn');
+  });
+
+  it('空电芯时只报「还没有电芯」，不崩', () => {
+    const doc = createDoc();
+    doc.packs[0]!.cells = [];
+    const items = buildInspection(derive(doc), doc);
+    const byId = new Map(items.map((i) => [i.id, i]));
+    expect(byId.get('noCells')!.level).toBe('error');
+    expect(byId.get('load')).toBeUndefined();
+    expect(byId.get('bars')).toBeUndefined();
+    expect(() => inspectSummary(items)).not.toThrow();
+  });
+
+  it('电芯超出仓体 → error 且给「贴合」修复', () => {
+    const doc = createDoc();
+    doc.enclosure.w = 120;
+    doc.enclosure.d = 120;
+    const items = buildInspection(derive(doc), doc);
+    const fit = items.find((i) => i.id === 'fit')!;
+    expect(fit.level).toBe('error');
+    expect(fit.fix).toBe('autofit');
+  });
+
+  it('汇总计数与清单一致', () => {
+    const doc = createDoc();
+    const items = buildInspection(derive(doc), doc);
+    const sum = inspectSummary(items);
+    expect(sum.items).toHaveLength(items.length);
+    expect(sum.errors + sum.warns + sum.oks).toBe(items.length);
   });
 });
