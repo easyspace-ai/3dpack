@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
-import type { CellType, Doc, Enclosure, ExtBay, Pack, Part, PartKind, PoleRef, Preset, Route, ViewState } from './types';
+import type { CellType, Doc, ElecCheck, Enclosure, ExtBay, Pack, Part, PartKind, PoleRef, Preset, Route, ViewState } from './types';
 import { activePack, createDoc, createPack, normalizePack, packOf, typeOf } from './defaults';
 import { autoFitEnclosure, fitCheck } from '../domain/enclosure';
 import { derive } from './derive';
@@ -10,7 +10,7 @@ import { defaultPart } from '../domain/parts';
 
 const clone = <T,>(v: T): T => structuredClone(v);
 
-export type Mode = 'select' | 'wire';
+export type Mode = 'select' | 'wire' | 'measure';
 
 export interface Store {
   doc: Doc;
@@ -45,6 +45,7 @@ export interface Store {
   removeCutout: (id: string) => void;
   autoFit: () => void;
   setBend: (patch: Partial<Enclosure['bend']>) => void;
+  setElec: (patch: Partial<ElecCheck>) => void;
   setExt: (patch: Partial<ExtBay>) => void;
   setPoleSame: (v: boolean) => void;
   setLead: (patch: Partial<{ plusNo: number | null; minusNo: number | null }>) => void;
@@ -83,6 +84,8 @@ export interface Store {
   duplicateAlong: (dir: 'x' | 'z', n: number, sign?: 1 | -1) => void;
   setBms: (patch: Partial<Pack['bms']>, label?: string) => void;
   resizeGrid: (cols: number, rows: number) => void;
+  /** 排布方式：网格 / 蜂窝（圆柱） */
+  setPackLayout: (layout: 'grid' | 'hex') => void;
   /** Y 向阵列：同包内向上叠层 */
   arrayUp: (n: number) => void;
   deleteSelected: () => void;
@@ -203,15 +206,24 @@ function gridShape(pack: Pack, type: CellType): { cols: number; rows: number } {
   return { cols: Math.max(1, xs.size), rows: Math.max(1, zs.size) };
 }
 
+/** 圆柱 + 蜂窝：行距压到 √3/2，奇偶行错开半个节距 */
+function isHex(pack: Pack, type: CellType): boolean {
+  return pack.layout === 'hex' && type.form === 'cylinder' && Math.abs(type.t - type.w) < 0.8;
+}
+
 function relayout(pack: Pack, type: CellType, cols: number, rows: number, gap: number): void {
   const { px, pz } = pitch(type, gap);
+  const hex = isHex(pack, type);
+  const rowPitch = hex ? px * (Math.sqrt(3) / 2) : pz;
   const cells: Pack['cells'] = [];
   for (let r = 0; r < rows; r += 1) {
     for (let c = 0; c < cols; c += 1) {
-      cells.push({ id: newId('c'), no: 0, pos: [c * px, 0, r * pz], flipped: false, rot: 0 });
+      const x = c * px + (hex && r % 2 === 1 ? px / 2 : 0);
+      cells.push({ id: newId('c'), no: 0, pos: [x, 0, r * rowPitch], flipped: false, rot: 0 });
     }
   }
   pack.cells = cells;
+  pack.size = [cols, rows];
   centerPack(pack, type);
   renumber(pack, type);
 }
@@ -380,6 +392,10 @@ export const useStore = create<Store>()(
       Object.assign(d.enclosure.bend, patch);
     }, '折弯参数更新'),
 
+    setElec: (patch) => get().commit((d) => {
+      d.elec = { ...(d.elec ?? { loadA: 60, material: 'Ni', cellR: 15, jointR: 0.3, hCoef: 15, cellDT: 0 }), ...patch };
+    }, '电气校核参数更新'),
+
     // ── 元器件 ────────────────────────────────
     addPart: (kind, panel) => get().commit((d) => {
       const n = d.enclosure.parts.length + 1;
@@ -547,6 +563,14 @@ export const useStore = create<Store>()(
       relayout(p, type, Math.max(1, Math.round(cols)), Math.max(1, Math.round(rows)), p.gap);
       refit(d);
     }, `阵列改为 ${cols}×${rows}`),
+    setPackLayout: (layout) => get().commit((d) => {
+      const p = activePack(d);
+      const type = typeOf(d, p.typeId);
+      p.layout = layout;
+      const [cols, rows] = p.size ?? [gridShape(p, type).cols, gridShape(p, type).rows];
+      relayout(p, type, cols, rows, p.gap);
+      refit(d);
+    }, layout === 'hex' ? '排布改为蜂窝错列' : '排布改为正交网格'),
     duplicateAlong: (dir, n, sign = 1) => {
       if (n <= 0) return;
       get().commit((d) => {

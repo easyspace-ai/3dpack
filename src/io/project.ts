@@ -101,8 +101,8 @@ export function fromProject(text: string): Doc {
   return doc;
 }
 
-export function download(filename: string, text: string, mime = 'text/plain;charset=utf-8'): void {
-  const blob = new Blob([text], { type: mime });
+/** 触发浏览器下载：文本 / 二进制 Blob 都走这里 */
+export function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -114,4 +114,8 @@ export function download(filename: string, text: string, mime = 'text/plain;char
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   }, 1200);
+}
+
+export function download(filename: string, text: string, mime = 'text/plain;charset=utf-8'): void {
+  downloadBlob(filename, new Blob([text], { type: mime }));
 }

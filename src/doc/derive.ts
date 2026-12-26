@@ -10,6 +10,19 @@ import { buildBom } from '../domain/bom';
 import { effectiveCutouts, partHitsBox, partOverflow } from '../domain/parts';
 import { useStore } from './store';
 
+/** 接触 / 引出统计（对齐参考工具的右侧结果面板） */
+export interface PackStats {
+  /** 串间过渡段数 */
+  transitions: number;
+  /** 每个过渡的接触点（单侧） */
+  contacts: number;
+  /** 总正 / 总负落点编号 */
+  plusNo: number;
+  minusNo: number;
+  /** B− 与 B+ 的直线距离 mm */
+  leadDist: number;
+}
+
 export interface PackDerived {
   pack: Pack;
   type: CellType;
@@ -25,6 +38,7 @@ export interface PackDerived {
   stacked: boolean;
   /** 保护板到总正/总负的线缆（包局部坐标） */
   cables: CablePath[];
+  stats: PackStats;
 }
 
 /** 总正/总负引出点 → 保护板，按「先抬高、再水平、最后贴板」四点走线 */
@@ -112,6 +126,17 @@ export function derive(doc: Doc): Derived {
         barLength += Math.hypot(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
       }
     }
+    const elec = computeElec(pack, type);
+    const P = elec.parallel;
+    const transitions = Math.max(0, elec.series - 1);
+    const plusNo = pack.lead?.plusNo ?? (pack.cells[0]?.no ?? 1);
+    const minusNo = pack.lead?.minusNo ?? (pack.cells[pack.cells.length - 1]?.no ?? 1);
+    const cPlus = pack.cells.find((c) => c.no === plusNo);
+    const cMinus = pack.cells.find((c) => c.no === minusNo);
+    const leadDist =
+      cPlus && cMinus
+        ? Math.hypot(cPlus.pos[0] - cMinus.pos[0], cPlus.pos[2] - cMinus.pos[2])
+        : 0;
     return {
       pack,
       type,
@@ -120,9 +145,16 @@ export function derive(doc: Doc): Derived {
       barLength,
       topology,
       check: checkTopology(pack, type),
-      elec: computeElec(pack, type),
+      elec,
       stacked: false,
       cables: [],
+      stats: {
+        transitions,
+        contacts: P,
+        plusNo,
+        minusNo,
+        leadDist: Number(leadDist.toFixed(0)),
+      },
     };
   });
 

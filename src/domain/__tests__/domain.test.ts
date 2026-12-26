@@ -8,6 +8,11 @@ import { aggregateElec, computeElec } from '../electrical';
 import { bays, bendAllowance, cellRefs, fitCheck, unfold, unfoldParts } from '../enclosure';
 import { checkCollisions } from '../collision';
 import { buildBom } from '../bom';
+import { BUS_MATERIALS, checkLoad, compareThickness } from '../eleccheck';
+import { barsToSvg } from '../../io/svg';
+import { useStore } from '../../doc/store';
+import { HOLDER_DEFAULT, geomToStl, holderMesh, holderPlate, splitPlate } from '../holder';
+import { makeZip } from '../../io/zip';
 import { flatToDxf, flatsToDxf } from '../../io/dxf';
 import { fromProject, toProject } from '../../io/project';
 import { cellSig } from '../../geo/cellMesh';
@@ -594,5 +599,136 @@ describe('展开图电芯参考线', () => {
     expect(legacy.termGap).toBeGreaterThan(0);
     expect(termHalf(legacy)).toBeGreaterThan(4);
     expect(legacy.termLayout).toBe('same-end');
+  });
+});
+
+
+describe('v1.3 蜂窝排布 / 电气校核 / 汇流排 SVG', () => {
+  /** 切到圆柱电芯 + 指定阵列，返回派生结果 */
+  function hexDoc(cols: number, rows: number) {
+    const st = useStore.getState();
+    const cyl = st.doc.library.find((c) => c.form === 'cylinder')!;
+    st.setTypeId(cyl.id);
+    st.resizeGrid(cols, rows);
+    st.setPackLayout('hex');
+    return derive(useStore.getState().doc).active;
+  }
+
+  it('蜂窝错列：行距 √3/2，行列数按 size 回写，干涉为 0', () => {
+    const pd = hexDoc(6, 4);
+    const { px } = pitch(pd.type, pd.pack.gap);
+    const rowPitch = px * (Math.sqrt(3) / 2);
+    expect(pd.pack.cells.length).toBe(24);
+    expect(pd.pack.size).toEqual([6, 4]);
+    const zs = [...new Set(pd.pack.cells.map((c) => Math.round(c.pos[2])))].sort((a, b) => a - b);
+    expect(zs.length).toBe(4);
+    expect(zs[1]! - zs[0]!).toBeCloseTo(rowPitch, 0);
+    // 奇数行整体错半距
+    const row1 = pd.pack.cells.filter((c) => Math.round(c.pos[2]) === zs[1]);
+    const row0 = pd.pack.cells.filter((c) => Math.round(c.pos[2]) === zs[0]);
+    expect(row1.length).toBe(6);
+    expect(row0.length).toBe(6);
+    expect(row1[0]!.pos[0] - row0[0]!.pos[0]).toBeCloseTo(px / 2, 1);
+    // 错列密排：按圆轮廓判定，不应报干涉
+    expect(checkCollisions([{ pack: pd.pack, type: pd.type }], createDoc().enclosure)).toHaveLength(0);
+  });
+
+  it('正交网格下 4×3 圆柱仍按矩形校核（保留原行为）', () => {
+    const st = useStore.getState();
+    const cyl = st.doc.library.find((c) => c.form === 'cylinder')!;
+    st.setTypeId(cyl.id);
+    st.resizeGrid(4, 3);
+    st.setPackLayout('grid');
+    const pd = derive(useStore.getState().doc).active;
+    const zs = [...new Set(pd.pack.cells.map((c) => Math.round(c.pos[2])))];
+    expect(zs.length).toBe(3);
+  });
+
+  it('电气校核：铜比镍损小，厚度加倍损耗减半，量纲自洽', () => {
+    const doc = createDoc();
+    const pack = activePack(doc);
+    pack.barW = 26;
+    pack.barT = 1.4;
+    const type = typeOf(doc, pack.typeId);
+    const elec = { loadA: 60, material: 'Cu' as const, cellR: 15, jointR: 0.3, hCoef: 15, cellDT: 0 };
+    const cu = checkLoad(pack, type, 1000, elec);
+    const ni = checkLoad(pack, type, 1000, { ...elec, material: 'Ni' });
+    expect(cu.lossBus).toBeLessThan(ni.lossBus);
+    expect(cu.busOhm).toBeCloseTo(((0.01724 * 1) / (26 * 1.4)) * 1000, 2);
+    expect(cu.dropV).toBeCloseTo((cu.totalOhm / 1000) * 60, 2);
+    expect(cu.voltLoad).toBeLessThan(cu.voltOc);
+    expect(cu.eff).toBeLessThan(100);
+    expect(cu.lossTotal).toBeGreaterThan(cu.lossBus);
+    const cmp = compareThickness(pack, 1000, elec, [0.1, 0.2]);
+    expect(cmp[1]!.rows[0]!.loss).toBeCloseTo(cmp[0]!.rows[0]!.loss / 2, 1);
+    expect(BUS_MATERIALS.Cu.rho).toBeLessThan(BUS_MATERIALS.SS.rho);
+  });
+
+  it('汇流排 SVG 为 1:1 毫米，带 viewBox 与逐段描边', () => {
+    const doc = createDoc();
+    const pd = derive(doc).active;
+    const svg = barsToSvg(pd.bars, pd.pack.barW, 'T');
+    expect(svg).toContain('mm"');
+    expect(svg).toContain('viewBox="0 0');
+    expect(svg).toContain('stroke-width=');
+    expect((svg.match(/<path /g) ?? []).length).toBe(pd.bars.length);
+  });
+});
+
+
+describe('v1.3 打印支架 STL / 平台拆分 / ZIP', () => {
+  it('支架板：孔数 = 电芯数，尺寸包住阵列', () => {
+    const doc = createDoc();
+    const pack = activePack(doc);
+    const type = typeOf(doc, pack.typeId);
+    const plate = holderPlate(pack, type, HOLDER_DEFAULT)!;
+    expect(plate.holes.length).toBe(pack.cells.length);
+    const r = type.w / 2 + HOLDER_DEFAULT.clearance;
+    expect(plate.w).toBeGreaterThan(0);
+    expect(plate.holes[0]!.r).toBeCloseTo(r, 3);
+    // 每个孔都在板内
+    for (const h of plate.holes) {
+      expect(h.x).toBeGreaterThan(0);
+      expect(h.x).toBeLessThan(plate.w);
+      expect(h.y).toBeLessThan(plate.d);
+    }
+  });
+
+  it('STL 二进制头合法：84 + 50×三角数', () => {
+    const doc = createDoc();
+    const pack = activePack(doc);
+    const type = typeOf(doc, pack.typeId);
+    const plate = holderPlate(pack, type, HOLDER_DEFAULT)!;
+    const geom = holderMesh(plate, HOLDER_DEFAULT, 'bottom', 3);
+    const stl = geomToStl(geom);
+    const dv = new DataView(stl.buffer, stl.byteOffset);
+    const tris = dv.getUint32(80, true);
+    expect(tris).toBeGreaterThan(0);
+    expect(stl.length).toBe(84 + tris * 50);
+  });
+
+  it('按平台拆分：块数 = ceil(w/bed) × ceil(d/bed)，孔不重复', () => {
+    const doc = createDoc();
+    const pack = activePack(doc);
+    const type = typeOf(doc, pack.typeId);
+    const plate = holderPlate(pack, type, HOLDER_DEFAULT)!;
+    const parts = splitPlate(plate, 120, 2);
+    expect(parts.length).toBe(Math.ceil(plate.w / 120) * Math.ceil(plate.d / 120));
+    const total = parts.reduce((s2, p) => s2 + p.holes.length, 0);
+    expect(total).toBeLessThanOrEqual(plate.holes.length);
+  });
+
+  it('ZIP 打包：本地文件头 / 中央目录 / 结束记录齐全', async () => {
+    const a = new Uint8Array([1, 2, 3]);
+    const b = new Uint8Array([4, 5]);
+    const blob = makeZip([
+      { name: 'a.stl', data: a },
+      { name: 'b.stl', data: b },
+    ]);
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    const dv = new DataView(buf.buffer);
+    expect(dv.getUint32(0, true)).toBe(0x04034b50);
+    expect(buf[buf.length - 22]).toBe(0x50); // 'P' at 0x06054b50
+    expect(dv.getUint16(buf.length - 22 + 10, true)).toBe(2); // 条目数
   });
 });

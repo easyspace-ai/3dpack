@@ -140,6 +140,10 @@ export interface Pack {
   manualEdges: ManualEdge[];
   /** 走线方向（编号顺序与之一致） */
   route: Route;
+  /** 排布方式：grid = 正交网格（默认）；hex = 蜂窝错排（圆柱电芯） */
+  layout?: 'grid' | 'hex';
+  /** 最近一次生成的阵列尺寸（列 × 行），切换排布方式时沿用 */
+  size?: [number, number];
 }
 
 export interface Enclosure {
@@ -191,6 +195,22 @@ export interface ViewState {
   numLift?: number;
 }
 
+/** 电气校核输入（载流 / 发热估算） */
+export interface ElecCheck {
+  /** 负载电流 A */
+  loadA: number;
+  /** 汇流排材料 */
+  material: 'Cu' | 'Ni' | 'NPS' | 'SS';
+  /** 单芯内阻 mΩ */
+  cellR: number;
+  /** 单侧焊点电阻 mΩ */
+  jointR: number;
+  /** 散热系数 W/(m²·K) */
+  hCoef: number;
+  /** 电芯高出环境温度 °C */
+  cellDT: number;
+}
+
 export interface Doc {
   version: 2;
   name: string;
@@ -199,6 +219,7 @@ export interface Doc {
   packs: Pack[];
   activeId: string;
   view: ViewState;
+  elec?: ElecCheck;
 }
 
 // ============================================================

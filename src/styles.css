@@ -933,3 +933,23 @@ input[type='range']:focus-visible { outline: none; }
   display: grid; place-items: center; font-style: normal; font-size: 8.5px;
   color: var(--t2); background: var(--s3); border: 1px solid var(--line-strong);
 }
+
+/* ── v1.3 电气校核小表 ───────────────────────────── */
+.mini-table {
+  width: 100%; border-collapse: collapse; font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--line-soft); border-radius: var(--r); overflow: hidden;
+}
+.mini-table th, .mini-table td {
+  padding: 3px 6px; text-align: right; border-bottom: 1px solid var(--line-soft);
+  color: var(--t2);
+}
+.mini-table th {
+  color: var(--t4); font-weight: 500; background: var(--s2);
+  font-size: 10px; letter-spacing: 0.02em;
+}
+.mini-table td:first-child, .mini-table th:first-child { text-align: left; }
+.mini-table tr:last-child td { border-bottom: none; }
+.mini-table td.best { color: var(--ok, #4fb477); font-weight: 600; background: rgba(79, 180, 119, 0.09); }
+.btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.btn:disabled:hover { border-color: var(--line-strong); background: transparent; }

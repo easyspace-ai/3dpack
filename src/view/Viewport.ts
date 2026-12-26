@@ -25,6 +25,8 @@ export interface ViewportHooks {
   onBmsDrag: (phase: 'begin' | 'preview' | 'commit', patch?: { panel?: PanelKey; uv?: [number, number] }) => void;
   onHint: (s: string) => void;
   onPickPole: (ref: PoleRef) => void;
+  /** 测量尺：两点之间的距离（mm） */
+  onMeasure?: (mm: number) => void;
   onDeleteBar: (barId: string) => void;
   /** 拖箱壁：begin 存快照 / preview 实时改 / commit 收尾 */
   onWallDrag: (phase: 'begin' | 'preview' | 'commit', patch?: { w?: number; h?: number; d?: number }) => void;
@@ -132,6 +134,10 @@ export class Viewport {
   private boxFrom = { x: 0, y: 0 };
 
   wireMode = false;
+  measureMode = false;
+  private measureFrom: THREE.Vector3 | null = null;
+  private measureGroup = new THREE.Group();
+  private measureFirst: THREE.Mesh | null = null;
   wireFrom: PoleRef | null = null;
 
   constructor(container: HTMLElement, hooks: ViewportHooks) {
@@ -182,7 +188,9 @@ export class Viewport {
     this.controls.dampingFactor = 0.08;
     this.controls.minDistance = 80;
     this.controls.maxDistance = 6000;
-    this.controls.maxPolarAngle = Math.PI * 0.495;
+    // 允许转到箱体下方看底面（0.99π ≈ 178°，接近正下方但不翻面）
+    this.controls.minPolarAngle = 0;
+    this.controls.maxPolarAngle = Math.PI * 0.99;
     this.controls.target.set(0, 100, 0);
 
     this.setupEnvironment();
@@ -206,6 +214,7 @@ export class Viewport {
     this.scene.add(this.refGroup);
     this.wallHandles.visible = false;
     this.scene.add(this.wallHandles);
+    this.scene.add(this.measureGroup);
     this.scene.add(this.dimGroup);
 
     this.scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x0d1520, 0.3));
@@ -1058,6 +1067,51 @@ export class Viewport {
     this.rebuildSelection();
   }
 
+  /** 测量尺模式：点两颗电芯 → 报直线距离；再点一次重新开始 */
+  setMeasureMode(on: boolean): void {
+    this.measureMode = on;
+    if (!on) this.clearMeasure();
+  }
+
+  private clearMeasure(): void {
+    this.measureFrom = null;
+    this.measureFirst = null;
+    for (const ch of [...this.measureGroup.children]) {
+      this.measureGroup.remove(ch);
+      const m = ch as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+    }
+  }
+
+  /** 屏幕点 → 最近那颗电芯的中心（世界坐标） */
+  private pickCellCenter(): THREE.Vector3 | null {
+    const hit = this.pickCell();
+    if (!hit) return null;
+    const e = hit.set.entries[hit.index];
+    if (!e) return null;
+    return new THREE.Vector3(e.pos[0] + e.origin[0], e.pos[1], e.pos[2] + e.origin[2]);
+  }
+
+  private drawMeasure(b: THREE.Vector3): void {
+    if (!this.measureFrom) return;
+    const a = this.measureFrom;
+    const len = a.distanceTo(b);
+    const geo = new THREE.BufferGeometry().setFromPoints([a, b]);
+    const line = new THREE.Line(
+      geo,
+      new THREE.LineDashedMaterial({ color: 0x37e08a, dashSize: 6, gapSize: 4, depthTest: false }),
+    );
+    line.computeLineDistances();
+    line.renderOrder = 20;
+    const dot = new THREE.SphereGeometry(2.4, 12, 8);
+    const mat = new THREE.MeshBasicMaterial({ color: 0x37e08a, depthTest: false });
+    const d2 = new THREE.Mesh(dot, mat);
+    d2.position.copy(b);
+    d2.renderOrder = 20;
+    this.measureGroup.add(line, d2);
+    this.hooks.onMeasure?.(Math.round(len * 10) / 10);
+  }
+
   setWireMode(on: boolean): void {
     this.wireMode = on;
     if (!on) {
@@ -1659,6 +1713,29 @@ export class Viewport {
       }
       this.raycaster.setFromCamera(this.pointer, this.camera);
       this.raycaster.ray.intersectPlane(this.dragPlane, this.dragStart);
+      return;
+    }
+
+    // 测量模式：点两颗电芯，报表面直线距离
+    if (this.measureMode) {
+      const p0 = this.pickCellCenter();
+      if (p0) {
+        if (!this.measureFrom) {
+          this.clearMeasure();
+          this.measureFrom = p0;
+          const mat = new THREE.MeshBasicMaterial({ color: 0x37e08a, depthTest: false });
+          const dot = new THREE.Mesh(new THREE.SphereGeometry(2.4, 12, 8), mat);
+          dot.position.copy(p0);
+          dot.renderOrder = 20;
+          this.measureFirst = dot;
+          this.measureGroup.add(dot);
+          this.hooks.onHint?.('测量：起点已定，再点一颗电芯看距离');
+        } else {
+          this.drawMeasure(p0);
+          this.measureFrom = null;
+        }
+      }
+      this.mode = 'orbit';
       return;
     }
 

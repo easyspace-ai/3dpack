@@ -140,9 +140,21 @@ export function Slide(props: {
   );
 }
 
-export function Button(props: { children: React.ReactNode; onClick: () => void; kind?: 'primary' | 'ghost'; title?: string }): React.ReactElement {
+export function Button(props: {
+  children: React.ReactNode;
+  onClick: () => void;
+  kind?: 'primary' | 'ghost';
+  title?: string;
+  disabled?: boolean;
+}): React.ReactElement {
   return (
-    <button type="button" title={props.title} className={`btn ${props.kind ?? ''}`} onClick={props.onClick}>
+    <button
+      type="button"
+      title={props.title}
+      disabled={props.disabled}
+      className={`btn ${props.kind ?? ''}`}
+      onClick={props.onClick}
+    >
       {props.children}
     </button>
   );

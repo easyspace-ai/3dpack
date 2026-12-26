@@ -6,26 +6,40 @@ interface Box {
   label: string;
   min: [number, number, number];
   max: [number, number, number];
+  /** 圆柱电芯：按圆轮廓判干涉（AABB 会把蜂窝错列误判成重叠） */
+  circ?: { x: number; z: number; r: number };
 }
 
 function cellBoxes(pack: Pack, type: CellType): Box[] {
   const [ox, oy, oz] = pack.origin;
   return pack.cells.map((c) => {
     const { dx, dz } = cellFootprint(type, c.rot);
-    return {
+    const box: Box = {
       id: `${pack.id}:${c.id}`,
       label: `${pack.name} #${c.no}`,
       min: [c.pos[0] - dx / 2 + ox, c.pos[1] + oy, c.pos[2] - dz / 2 + oz] as [number, number, number],
       max: [c.pos[0] + dx / 2 + ox, c.pos[1] + type.h + oy, c.pos[2] + dz / 2 + oz] as [number, number, number],
     };
+    if (type.form === 'cylinder' && Math.abs(type.t - type.w) < 0.8) {
+      box.circ = { x: c.pos[0] + ox, z: c.pos[2] + oz, r: Math.max(dx, dz) / 2 };
+    }
+    return box;
   });
 }
 
 function overlapVolume(a: Box, b: Box): { v: number; minOverlap: number } {
-  const dx = Math.min(a.max[0], b.max[0]) - Math.max(a.min[0], b.min[0]);
   const dy = Math.min(a.max[1], b.max[1]) - Math.max(a.min[1], b.min[1]);
+  if (dy <= 0.05) return { v: 0, minOverlap: 0 };
+  // 两颗都是圆柱：按圆的间距算（错列排布 AABB 必然相交，但实际不碰）
+  if (a.circ && b.circ) {
+    const d = Math.hypot(a.circ.x - b.circ.x, a.circ.z - b.circ.z);
+    const pen = a.circ.r + b.circ.r - d;
+    if (pen <= 0.05) return { v: 0, minOverlap: 0 };
+    return { v: pen * pen * dy, minOverlap: Math.min(pen, dy) };
+  }
+  const dx = Math.min(a.max[0], b.max[0]) - Math.max(a.min[0], b.min[0]);
   const dz = Math.min(a.max[2], b.max[2]) - Math.max(a.min[2], b.min[2]);
-  if (dx <= 0.05 || dy <= 0.05 || dz <= 0.05) return { v: 0, minOverlap: 0 };
+  if (dx <= 0.05 || dz <= 0.05) return { v: 0, minOverlap: 0 };
   return { v: dx * dy * dz, minOverlap: Math.min(dx, dy, dz) };
 }
 

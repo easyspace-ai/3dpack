@@ -49,7 +49,7 @@ export function App(): React.ReactElement {
   const [more, setMore] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
   const [exportOpen, setExportOpen] = React.useState(false);
-  const viewRef = React.useRef<'iso' | 'front' | 'top' | 'right'>('iso');
+  const viewRef = React.useRef<'iso' | 'front' | 'top' | 'bottom' | 'right'>('iso');
   const [savedAt, setSavedAt] = React.useState<number | null>(null);
   const [, setViewTick] = React.useState(0);
 
@@ -119,6 +119,9 @@ export function App(): React.ReactElement {
         else if (phase === 'preview') st.previewEnc(patch ?? {});
         else st.endEncDrag(patch ?? {});
       },
+      onMeasure: (mm) => {
+        useStore.getState().setHint(`测量距离 ${mm} mm`);
+      },
       onDeleteBar: (barId) => {
         useStore.getState().removeBar(barId);
         useStore.getState().setHint('已删除该连接片（可在面板恢复全部走线）');
@@ -131,6 +134,7 @@ export function App(): React.ReactElement {
     window.setTimeout(() => vp.fitView(), 60);
     fitted.current = true;
     vp.setWireMode(st.mode === 'wire');
+    vp.setMeasureMode(st.mode === 'measure');
     lastHint.current = st.hint;
 
     try {
@@ -170,7 +174,10 @@ export function App(): React.ReactElement {
         if (s.doc.packs.length !== prev.doc.packs.length) v.fitView();
       }
       if (s.selected !== prev.selected) v.setSelection(s.selected);
-      if (s.mode !== prev.mode) v.setWireMode(s.mode === 'wire');
+      if (s.mode !== prev.mode) {
+        v.setWireMode(s.mode === 'wire');
+        v.setMeasureMode(s.mode === 'measure');
+      }
       if (s.wireFrom !== prev.wireFrom) v.setWireFrom(s.wireFrom);
     });
 
@@ -249,6 +256,10 @@ export function App(): React.ReactElement {
       if (ev.key === 'w' || ev.key === 'W') {
         const st = useStore.getState();
         st.setMode(st.mode === 'wire' ? 'select' : 'wire');
+      }
+      if (ev.key === 'm' || ev.key === 'M') {
+        const st = useStore.getState();
+        st.setMode(st.mode === 'measure' ? 'select' : 'measure');
       }
     };
     window.addEventListener('keydown', onKey);
@@ -380,7 +391,7 @@ export function App(): React.ReactElement {
 
   const cm = (v: number): string => String(Number((v / 10).toFixed(1)));
   const cycleView = (d: number): void => {
-    const list = ['iso', 'front', 'top', 'right'] as const;
+    const list = ['iso', 'front', 'top', 'bottom', 'right'] as const;
     const cur = list.indexOf(viewRef.current);
     const next = list[(cur + d + list.length) % list.length];
     viewRef.current = next;
@@ -396,6 +407,7 @@ export function App(): React.ReactElement {
     { k: 'iso', label: '等轴' },
     { k: 'front', label: '前' },
     { k: 'top', label: '顶' },
+    { k: 'bottom', label: '底' },
     { k: 'right', label: '右' },
   ] as const;
 
@@ -479,6 +491,14 @@ export function App(): React.ReactElement {
             onClick={() => useStore.getState().setMode(mode === 'wire' ? 'select' : 'wire')}
           >
             {mode === 'wire' ? '接线中' : '接线'}
+          </button>
+          <button
+            type="button"
+            className={`tb${mode === 'measure' ? ' on' : ''}`}
+            title="测量尺（M）：点两颗电芯看表面距离"
+            onClick={() => useStore.getState().setMode(mode === 'measure' ? 'select' : 'measure')}
+          >
+            {mode === 'measure' ? '测量中' : '测量'}
           </button>
         </div>
         <div className="tb-group">
@@ -691,6 +711,7 @@ export function App(): React.ReactElement {
           {keysOpen ? (
             <div className="keys-box">
               <div className="kb-row"><span>旋转 / 平移 / 缩放</span><i>左键 · 右键 · 滚轮</i></div>
+              <div className="kb-row"><span>看底面包围</span><i>继续向下拖（360°）</i></div>
               <div className="kb-row"><span>选中 / 多选</span><i>单击 · Ctrl 单击</i></div>
               <div className="kb-row"><span>框选</span><i>Ctrl + 空白拖拽</i></div>
               <div className="kb-row"><span>移动电芯</span><i>拖拽</i></div>

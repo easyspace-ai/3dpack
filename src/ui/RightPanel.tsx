@@ -6,14 +6,21 @@ import { activePack } from '../doc/defaults';
 import { bendAllowance, EXT_SIDE_LABEL, PANEL_LABEL } from '../domain/enclosure';
 import { PART_KINDS, PART_SPECS } from '../domain/parts';
 import { bomToCsv } from '../domain/bom';
+import { BUS_MATERIALS, checkLoad, compareThickness } from '../domain/eleccheck';
+import { barsToSvg } from '../io/svg';
 import { pitch, termSizeOf } from '../domain/layout';
-import { download } from '../io/project';
+import { download, downloadBlob } from '../io/project';
+import { HOLDER_DEFAULT, geomToStl, holderMesh, holderPlate, splitPlate } from '../domain/holder';
+import { makeZip } from '../io/zip';
 import { Button, Num, Row, Section, Sel, Slide, TabCtx, Toggle } from './fields';
 
 const PANELS: PanelKey[] = ['top', 'bottom', 'left', 'right', 'front', 'back'];
 
 function gridCount(der: Derived): { cols: number; rows: number } {
   const pd = der.active;
+  // 生成时记下的阵列尺寸更可靠（蜂窝错列没法从坐标反推）
+  const saved = pd.pack.size;
+  if (saved && pd.pack.cells.length === saved[0] * saved[1]) return { cols: saved[0], rows: saved[1] };
   const { px, pz } = pitch(pd.type, pd.pack.gap);
   const xs = new Set<number>();
   const zs = new Set<number>();
@@ -56,6 +63,15 @@ export function RightPanel(props: {
   const type = pd.type;
   const eff = termSizeOf(type);
   const { cols, rows } = gridCount(der);
+  const [holdOpts, setHoldOpts] = React.useState(HOLDER_DEFAULT);
+  const [holdLip, setHoldLip] = React.useState(3);
+  const [bed, setBed] = React.useState(220);
+  const plate = React.useMemo(() => holderPlate(pd.pack, pd.type, holdOpts), [pd, holdOpts]);
+  const elec = doc.elec ?? { loadA: 60, material: 'Ni' as const, cellR: 15, jointR: 0.3, hCoef: 15, cellDT: 0 };
+  const load = checkLoad(pd.pack, pd.type, pd.barLength, elec);
+  const tb = compareThickness(pd.pack, pd.barLength, elec, [0.1, 0.15, 0.2, 0.3]);
+  const th = pd.pack.barT;
+  const hexLayout = (pd.pack.layout ?? 'grid') === 'hex' && type.form === 'cylinder' && Math.abs(type.t - type.w) < 0.8;
   const [tab, setTab] = React.useState<'param' | 'design' | 'view' | 'data'>('param');
   const [presetName, setPresetName] = React.useState('');
   const [presetGroup, setPresetGroup] = React.useState('');
@@ -169,14 +185,33 @@ export function RightPanel(props: {
           <Num label="总负落点 #" value={pack.lead?.minusNo ?? 0} min={0} max={pack.cells.length} onChange={(v) => st.setLead({ minusNo: v > 0 ? v : null })} />
         </div>
         <p className="tip">落点填 0 = 自动取首/末编号电芯。</p>
+        {type.form === 'cylinder' && Math.abs(type.t - type.w) < 0.8 ? (
+          <Sel
+            label="排布方式"
+            value={pd.pack.layout ?? 'grid'}
+            options={[
+              { value: 'grid' as const, label: '正交网格' },
+              { value: 'hex' as const, label: '蜂窝错列（更密）' },
+            ]}
+            onChange={(v) => st.setPackLayout(v)}
+          />
+        ) : null}
         <div className="grid2">
           <Num label="列数 X" value={cols} min={1} max={60} unit="列" onChange={(v) => st.resizeGrid(v, rows)} />
           <Num label="行数 Z" value={rows} min={1} max={40} unit="行" onChange={(v) => st.resizeGrid(cols, v)} />
         </div>
         <Button kind="primary" onClick={() => st.resizeGrid(cols, rows)}>{`生成布局 ${cols} × ${rows}`}</Button>
         <div className="btn-row">
-          <Button onClick={() => st.duplicateAlong('x', cols)}>沿 X 复制 {cols} 列</Button>
-          <Button onClick={() => st.duplicateAlong('z', 1)}>沿 Z 复制 1 行</Button>
+          <Button
+            disabled={hexLayout}
+            title={hexLayout ? '蜂窝错列请用「生成布局」重排，拖箭头可能压到相邻行' : undefined}
+            onClick={() => st.duplicateAlong('x', cols)}
+          >沿 X 复制 {cols} 列</Button>
+          <Button
+            disabled={hexLayout}
+            title={hexLayout ? '蜂窝错列请用「生成布局」重排，拖箭头可能压到相邻行' : undefined}
+            onClick={() => st.duplicateAlong('z', 1)}
+          >沿 Z 复制 1 行</Button>
         </div>
         {selected.length === 1 ? (
           <Num
@@ -516,6 +551,68 @@ export function RightPanel(props: {
         ) : null}
       </Section>
 
+      <Section title="电气校核" tab="data" hint={`${pd.elec.series}S${pd.elec.parallel}P · ${load.current}A`}>
+        <div className="kv">
+          <span>串并</span>
+          <b>{pd.elec.series}S{pd.elec.parallel}P · {load.voltOc.toFixed(1)}V</b>
+          <span>过渡 / 接触</span>
+          <b>{pd.stats.transitions} 段 · 每段 {pd.stats.contacts} 点（单侧）</b>
+          <span>B− / B+ 距离</span>
+          <b>#{pd.stats.minusNo} ↔ #{pd.stats.plusNo} · {pd.stats.leadDist}mm</b>
+          <span>汇流排总长</span>
+          <b>{Math.round(pd.barLength)}mm · {pd.bars.length} 段</b>
+        </div>
+        <div className="grid2">
+          <Num label="负载电流" value={elec.loadA} min={0} max={600} step={5} unit="A" onChange={(v) => st.setElec({ loadA: v })} />
+          <Sel
+            label="汇流排材料"
+            value={elec.material}
+            options={(Object.keys(BUS_MATERIALS) as (keyof typeof BUS_MATERIALS)[]).map((k) => ({
+              value: k,
+              label: `${BUS_MATERIALS[k].label} ${BUS_MATERIALS[k].rho}`,
+            }))}
+            onChange={(v) => st.setElec({ material: v })}
+          />
+        </div>
+        <div className="grid2">
+          <Num label="单芯内阻" value={elec.cellR} min={1} max={120} step={0.5} unit="mΩ" onChange={(v) => st.setElec({ cellR: v })} />
+          <Num label="单焊点电阻" value={elec.jointR} min={0.05} max={5} step={0.05} unit="mΩ" onChange={(v) => st.setElec({ jointR: v })} />
+        </div>
+        <Num label="散热系数 h" value={elec.hCoef} min={1} max={80} step={1} unit="W/(m²·K)" onChange={(v) => st.setElec({ hCoef: v })} />
+        <div className="kv">
+          <span>压降 / 端电压</span>
+          <b>{load.dropV.toFixed(2)}V → {load.voltLoad.toFixed(1)}V（{load.eff}%）</b>
+          <span>损耗 芯/排/焊</span>
+          <b>{load.lossCell}W / {load.lossBus}W / {load.lossJoint}W</b>
+          <span>总损耗</span>
+          <b>{load.lossTotal}W · 排温升 ≈{load.busDT}K</b>
+          <span>回路电阻</span>
+          <b>{load.totalOhm}mΩ（芯 {load.cellOhm} + 排 {load.busOhm} + 焊 {load.jointOhm}）</b>
+        </div>
+        <div className="kv-title">材料 × 厚度 损耗对比（W）</div>
+        <table className="mini-table">
+            <thead>
+              <tr>
+                <th>材料</th>
+                {tb.map((r) => <th key={r.t}>{r.t}mm</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {(Object.keys(BUS_MATERIALS) as (keyof typeof BUS_MATERIALS)[]).map((m) => (
+                <tr key={m}>
+                  <td>{BUS_MATERIALS[m].label}</td>
+                  {tb.map((r) => {
+                    const cell = r.rows.find((x) => x.material === m)!;
+                    const best = th === r.t;
+                    return <td key={`${m}-${r.t}`} className={best ? 'best' : ''}>{cell.loss}</td>;
+                  })}
+                </tr>
+              ))}
+          </tbody>
+        </table>
+        <p className="tip">口径：R=ρL/A，损耗 I²R，温升按双面自然对流 P/(h·A)。绿底为你当前选的厚度；改宽度看「汇流排」分区。</p>
+      </Section>
+
       <Section title="出图 / 导出" tab="data" hint="DXF R12 · mm">
         <div className="kv">
           <span>展开尺寸</span>
@@ -534,6 +631,75 @@ export function RightPanel(props: {
           <Button kind="primary" onClick={props.onPreview}>展开图预览</Button>
           <Button onClick={props.onExportDxf}>导出 DXF</Button>
         </div>
+        <div className="btn-row">
+          <Button
+            kind="ghost"
+            disabled={pd.bars.length === 0}
+            title="按 1:1 毫米出汇流排图纸，浏览器里打印选 100% 即为实物大小"
+            onClick={() => {
+              download(`${doc.name || 'pack'}-busbar-1to1.svg`, barsToSvg(pd.bars, pd.pack.barW, `${doc.name || 'Pack'} 汇流排 1:1`), 'image/svg+xml');
+              props.onToast('汇流排 SVG 已导出（1:1 mm）');
+            }}
+          >导出汇流排 SVG 1:1</Button>
+        </div>
+        <div className="kv-title">3D 打印支架（STL · 毫米）</div>
+        <div className="grid2">
+          <Num label="支架厚" value={holdOpts.thickness} min={2} max={30} step={0.5} unit="mm" onChange={(v) => setHoldOpts({ ...holdOpts, thickness: v })} />
+          <Num label="孔径公差" value={holdOpts.clearance} min={0} max={1} step={0.05} unit="mm" onChange={(v) => setHoldOpts({ ...holdOpts, clearance: v })} />
+        </div>
+        <div className="grid2">
+          <Num label="板边余量" value={holdOpts.margin} min={0} max={20} step={0.5} unit="mm" onChange={(v) => setHoldOpts({ ...holdOpts, margin: v })} />
+          <Num label="立边高" value={holdLip} min={0} max={20} step={0.5} unit="mm" onChange={setHoldLip} />
+        </div>
+        <Num label="打印平台" value={bed} min={100} max={600} step={10} unit="mm" onChange={setBed} />
+        <div className="kv">
+          <span>支架尺寸</span>
+          <b>{plate ? `${plate.w} × ${plate.d} mm` : '—'}</b>
+          <span>孔数 / 孔径</span>
+          <b>{plate ? `${plate.holes.length} 孔 · φ${(plate.holes[0]!.r * 2).toFixed(1)}` : '—'}</b>
+          <span>拆分块数</span>
+          <b>{plate ? `${splitPlate(plate, bed).length} 块 / 面` : '—'}</b>
+        </div>
+        <div className="btn-row">
+          <Button
+            disabled={!plate}
+            onClick={() => {
+              if (!plate) return;
+              const stl = geomToStl(holderMesh(plate, holdOpts, 'bottom', holdLip));
+              downloadBlob(`${doc.name || 'pack'}-holder-bottom.stl`, new Blob([stl], { type: 'model/stl' }));
+              props.onToast('下支架 STL 已导出');
+            }}
+          >下支架 STL</Button>
+          <Button
+            disabled={!plate}
+            onClick={() => {
+              if (!plate) return;
+              const stl = geomToStl(holderMesh(plate, holdOpts, 'top', holdLip));
+              downloadBlob(`${doc.name || 'pack'}-holder-top.stl`, new Blob([stl], { type: 'model/stl' }));
+              props.onToast('上支架 STL 已导出（装配时翻面）');
+            }}
+          >上支架 STL</Button>
+        </div>
+        <div className="btn-row">
+          <Button
+            kind="ghost"
+            disabled={!plate}
+            title="把上下支架按打印平台切块，打成一个 ZIP"
+            onClick={() => {
+              if (!plate) return;
+              const parts = splitPlate(plate, bed);
+              const entries: { name: string; data: Uint8Array<ArrayBuffer> }[] = [];
+              parts.forEach((part, i) => {
+                const tag = `bed${i + 1}of${parts.length}`;
+                entries.push({ name: `holder-bottom-${tag}.stl`, data: geomToStl(holderMesh(part, holdOpts, 'bottom', holdLip)) });
+                entries.push({ name: `holder-top-${tag}.stl`, data: geomToStl(holderMesh(part, holdOpts, 'top', holdLip)) });
+              });
+              downloadBlob(`${doc.name || 'pack'}-holder-${bed}bed.zip`, makeZip(entries));
+              props.onToast(`支架已按 ${bed}mm 平台拆成 ${parts.length} 块 × 2 面`);
+            }}
+          >按平台拆分 ZIP</Button>
+        </div>
+        <p className="tip">支架按当前电芯阵列开孔：孔位 = 电芯中心，孔径 = 电芯外径 + 公差；立边高 &gt;0 会加一圈挡边。STL 单位 mm，切片软件直接开。</p>
         <div className="btn-row">
           <Button kind="ghost" onClick={() => {
             download(`${doc.name || 'pack'}-BOM.csv`, `\ufeff${bomToCsv(der.bom)}`, 'text/csv');
