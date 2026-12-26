@@ -27,6 +27,7 @@ import { loadPrices, priceKey, priceSheet, rememberPrice, sanitizePrices } from 
 import { buildQuote, quoteTotals, toQuoteLines, type QuoteInput } from '../../io/quote';
 import { buildReport, worstClearance, type ReportMeta } from '../../io/report';
 import { bestGrid } from '../layoutFit';
+import { plansForEnergy, plansInSpace } from '../fitPlan';
 import { uniqueName } from '../../io/projectStore';
 import { kitEntries, kitReadme, safeName, type KitInput } from '../../io/deliveryKit';
 import { buildInspection, inspectSummary } from '../inspect';
@@ -1715,5 +1716,66 @@ describe('v3.9 只读分享链接', () => {
     expect(readShare('#p=')).toBeNull();
     expect(readShare('')).toBeNull();
     expect(readShare('#other=1')).toBeNull();
+  });
+});
+
+describe('v4.1 空间反推', () => {
+  const T = {
+    id: 't', form: 'prism' as const, brand: '亿纬', model: 'LF280K', t: 71.5, w: 173.9, h: 207.2,
+    capAh: 280, volt: 3.2, weight: 5.4, termShape: 'square' as const, termSize: [30, 20] as [number, number],
+    termGap: 100, color: '#8aa',
+  };
+
+  it('给仓算芯：列行层按节距切，串数跟目标电压走', () => {
+    const plans = plansInSpace({ w: 600, h: 300, d: 400 }, T, 3, 51.2);
+    expect(plans.length).toBe(1); // 高度只够一层
+    const p = plans[0];
+    expect(p.cols).toBe(8); // (600+3)/74.5
+    expect(p.rows).toBe(2); // (400+3)/176.9
+    expect(p.perLayer).toBe(16);
+    expect(p.total).toBe(16);
+    expect(p.series).toBe(16);
+    expect(p.parallel).toBe(1);
+    expect(p.count).toBe(16);
+    expect(p.voltage).toBe(51.2);
+    expect(p.energyKwh).toBeCloseTo(14.34, 2);
+    expect(p.guessed).toBe(false);
+  });
+
+  it('没给电压就按每层一串推，并明确标成"猜到"', () => {
+    const p = plansInSpace({ w: 600, h: 300, d: 400 }, T, 3, 0)[0];
+    expect(p.guessed).toBe(true);
+    expect(p.series).toBe(16);
+    expect(p.note).toContain('仅作参考');
+  });
+
+  it('高度够两层就给两个方案，层数越少越矮', () => {
+    const plans = plansInSpace({ w: 600, h: 460, d: 400 }, T, 3, 51.2);
+    expect(plans.map((p) => p.layers)).toEqual([1, 2]);
+    expect(plans[1].usedH).toBeGreaterThan(plans[0].usedH);
+  });
+
+  it('装不下一颗就给空结果，不硬凑', () => {
+    expect(plansInSpace({ w: 50, h: 50, d: 50 }, T, 3, 51.2)).toEqual([]);
+  });
+
+  it('给度数算箱：100 kWh / 51.2V → 112 芯、16S7P、内腔按 1.4:1 铺', () => {
+    const list = plansForEnergy(100, 51.2, T, 3, 3);
+    expect(list.length).toBe(3);
+    const one = list[0];
+    expect(one.plan.series).toBe(16);
+    expect(one.plan.parallel).toBe(7);
+    expect(one.plan.count).toBe(112);
+    expect(one.plan.energyKwh).toBeGreaterThan(100);
+    expect(one.plan.energyKwh).toBeLessThan(101);
+    // 三层方案应该更矮更宽
+    expect(list[2].space.h).toBeGreaterThan(list[0].space.h);
+    expect(list[2].space.w * list[2].space.d).toBeLessThan(list[0].space.w * list[0].space.d);
+    // 推荐内腔必须真的装得下这些芯
+    for (const it of list) {
+      const back = plansInSpace(it.space, T, 3, 51.2);
+      expect(back.length).toBeGreaterThan(0);
+      expect(back[0].total).toBeGreaterThanOrEqual(it.plan.perLayer);
+    }
   });
 });

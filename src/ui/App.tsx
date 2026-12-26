@@ -11,6 +11,7 @@ import { ImportDialog } from './ImportDialog';
 import { ExportDialog, type ExportKind } from './ExportDialog';
 import { NewDocDialog } from './NewDocDialog';
 import { QuoteDialog } from './QuoteDialog';
+import { FitDialog } from './FitDialog';
 import { buildQuote, quoteTotals, toQuoteLines } from '../io/quote';
 import { loadPrices, priceKey, priceSheet } from '../io/priceStore';
 import { saveRef, loadRef, clearRef } from '../io/refStore';
@@ -90,6 +91,7 @@ export function App(): React.ReactElement {
   const [importOpen, setImportOpen] = React.useState(false);
   const [exportOpen, setExportOpen] = React.useState(false);
   const [quoteOpen, setQuoteOpen] = React.useState(false);
+  const [fitOpen, setFitOpen] = React.useState(false);
   /** 只读查看（别人发来的分享方案）：锁编辑、锁草稿，别把别人的方案写成本机草稿 */
   const [readOnly, setReadOnlyState] = React.useState(false);
   const roRef = React.useRef(false);
@@ -976,6 +978,7 @@ export function App(): React.ReactElement {
       { id: 'f-json', group: '文件', title: '保存工程 .json 到本地', run: onSave },
       { id: 'f-proj', group: '文件', title: '工程库（本机多方案）', kw: '存档 切换 我的工程', run: () => setProjOpen(true) },
       { id: 'f-linkro', group: '文件', title: '只读分享链接（给客户看，改不动）', kw: 'link 只读 客户 分享 view', run: () => onShare(true) },
+      { id: 'f-fit', group: '文件', title: '反推布局（给仓算芯 / 给度数算箱）', kw: 'fit 反推 空间 容量 能装多少 kwh 尺寸', run: () => setFitOpen(true) },
       { id: 'c-insp', group: '检查', title: '体检（全部检查项）', kw: '自检 干涉 余量 压降', run: () => setInspOpen(true) },
     ];
   }, [undo, redo, deleteSelected, onExportKit, onExportWiring, onExportReport, onExportStep, onExportQuote, onSave, onShare]);
@@ -1112,6 +1115,7 @@ export function App(): React.ReactElement {
         </div>
         <div className="tb-group io-group">
           <button type="button" className="tb new-btn" title="新建工程（空白 / 示例）" onClick={() => setNewOpen(true)}>新建</button>
+          <button type="button" className="tb" title="反推布局：给仓算能装多少芯 / 给度数算箱多大" onClick={() => setFitOpen(true)}>反推</button>
           <button type="button" className="tb" title="导入 STEP / STL / GLB / 工程 JSON" onClick={() => setImportOpen(true)}>导入</button>
           <button type="button" className="tb" title="保存工程到本地（.json）" onClick={onSave}>保存</button>
           <button type="button" className="tb acc" title="导出工程 / 展开图 / BOM / 模型" onClick={() => setExportOpen(true)}>导出</button>
@@ -1575,6 +1579,8 @@ export function App(): React.ReactElement {
           onSay={say}
         />
       ) : null}
+
+      {fitOpen ? <FitDialog onClose={() => setFitOpen(false)} onToast={say} /> : null}
 
       {quoteOpen ? (
         <QuoteDialog
