@@ -1705,6 +1705,11 @@ input[type='range']:focus-visible { outline: none; }
 .hole-sum span { font-size: 9.5px; color: var(--t4); }
 .hole-sum.bad { border-color: rgba(242, 104, 111, 0.42); background: var(--bad-weak); }
 .hole-sum.bad b { color: var(--bad); }
+/* 开孔区顶部一行提示：告诉用户 3D 里的孔能直接拖，避免“以为没有这个功能” */
+.cut-hint {
+  font-size: 9.5px; line-height: 1.5; color: var(--t4);
+  padding: 0 1px 5px;
+}
 .cut-card.bad, .part-card.bad { border-color: rgba(242, 104, 111, 0.5); background: rgba(242, 104, 111, 0.06); }
 .cut-issue {
   display: flex; flex-direction: column; gap: 3px;

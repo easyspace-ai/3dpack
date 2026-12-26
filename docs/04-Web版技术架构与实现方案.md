@@ -2461,3 +2461,5 @@ v3.4 的分享链接已经把整个方案压进 URL（`#p=L1.…`），对方打
 | 相机压到 polar 177.3° | 正常渲染，不翻面、不黑屏 |
 
 - 截图：`docs/shots/ui-v47-solid-bottom.png`、`ui-v47-solid-iso.png`、`ui-v47-solid-bottom-hole.png`。
+
+**顺带核的一件事**：用户提过"外壳哪里开槽可以移动"没实现。实测（`scripts/scenarios/s-cutdrag.mjs`）其实早就能拖——光标悬停孔框变 `move`，按住拖会出现「开孔 2 u -65.7 · v -72.0 mm　取消 Esc / 确定 Enter」条，Enter 落库、Esc 复位。缺的是**可发现性**：面板里没写。所以在「组件开孔」区顶部加了一行 `.cut-hint`：「在 3D 里按住开孔的蓝色框就能拖到别处（Enter 落库 / Esc 复位）」，底部 tip 同步改口径。

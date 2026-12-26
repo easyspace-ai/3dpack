@@ -650,6 +650,7 @@ export function RightPanel(props: {
             <span>出图前处理掉，否则钣金切出来就是废件</span>
           </div>
         ) : null}
+        <div className="cut-hint">在 3D 里按住开孔的蓝色框就能拖到别处（Enter 落库 / Esc 复位）；下面的 u / v 也可以直接填数</div>
         <div className="cut-list">
           {doc.enclosure.cutouts.filter((c) => !c.partId).map((c) => (
             <div key={c.id} className={`cut-card${(der.holes.byCut[c.id] ?? []).some((i) => i.sev === 'bad') ? ' bad' : ''}`}>
@@ -725,7 +726,7 @@ export function RightPanel(props: {
             <Button key={p} kind="ghost" onClick={() => st.addCutout(p)}>{PANEL_LABEL[p]}+</Button>
           ))}
         </div>
-        <p className="tip">4 种形状：矩形 / 圆角矩形 / 圆孔 / 多边形（顶点可逐个改，或一键套 L 形·梯形）。u/v = 孔心相对板面中心的偏移（mm，u 沿板宽、v 沿板高），也能直接在 3D 里拖蓝色开孔框移动；越界会在校验里报。</p>
+        <p className="tip">4 种形状：矩形 / 圆角矩形 / 圆孔 / 多边形（顶点可逐个改，或一键套 L 形·梯形）。u/v = 孔心相对板面中心的偏移（mm，u 沿板宽、v 沿板高），在 3D 里按住孔框也能直接拖；越界会在校验里报。</p>
       </Section>
 
       <Section title="校验" tab="data" hint={der.problems.length ? `${der.problems.length} 项` : '通过'}>
