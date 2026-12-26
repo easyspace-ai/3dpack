@@ -35,6 +35,13 @@ export function RightPanel(props: {
   onGif: () => void;
   /** 点某条干涉 → 视口高亮 + 相机跳过去 */
   onIssue: (cellIds: string[]) => void;
+  /** 视口显示开关（与顶栏同一份状态） */
+  view: { box: boolean; dims: boolean; wire: boolean };
+  onToggleBox: () => void;
+  onToggleDims: () => void;
+  onToggleWire: () => void;
+  onImmersive: () => void;
+  onShot: () => void;
 }): React.ReactElement {
   const { der } = props;
   const doc = useStore((s) => s.doc);
@@ -73,16 +80,6 @@ export function RightPanel(props: {
 
   return (
     <aside className="panel right">
-      <div className="p-sum">
-        <span><b>{der.elec.series}S{der.elec.parallel}P</b></span>
-        <span>{der.elec.voltage}V</span>
-        <span>{der.elec.capacityAh}Ah</span>
-        <span>{der.elec.energyKwh}kWh</span>
-        <span>{der.size.x.toFixed(0)}×{der.size.y.toFixed(0)}×{der.size.z.toFixed(0)}</span>
-        <span className={der.collisions.length ? 'bad' : 'ok'}>
-          {der.collisions.length ? `${der.collisions.length} 干涉` : '无干涉'}
-        </span>
-      </div>
       <div className="ptabs">
         {TABS.map((t) => (
           <button
@@ -132,6 +129,12 @@ export function RightPanel(props: {
       </Section>
 
       <Section title="电池组" tab="param" hint={`${pd.pack.cells.length} 颗`}>
+        {pd.pack.cells.length === 0 ? (
+          <div className="empty-card">
+            <b>当前包还没有电芯</b>
+            <p>从画布左下角的型号条拖进画布放单颗，或用下方「生成布局」按行列批量排布。</p>
+          </div>
+        ) : null}
         <Sel
           label="电芯型号"
           value={pack.typeId}
@@ -531,10 +534,15 @@ export function RightPanel(props: {
             download(`${doc.name || 'pack'}-BOM.csv`, `\ufeff${bomToCsv(der.bom)}`, 'text/csv');
             props.onToast('BOM 已导出');
           }}>导出 BOM</Button>
-          <Button kind="ghost" onClick={() => st.setView({ clip: doc.view.clip >= 0.999 ? 0.55 : 1 })}>
-            {doc.view.clip >= 0.999 ? '剖切一半' : '取消剖切'}
-          </Button>
+          <Button kind="ghost" onClick={() => props.onShot()}>截图当前视图</Button>
         </div>
+        <p className="tip">出图口径：DXF 单位 mm、R12；BOM 为 UTF-8 带 BOM 的 CSV，Excel 直接开不会乱码。</p>
+      </Section>
+
+      <Section title="视口" tab="view" hint={doc.view.clip >= 0.999 ? '完整' : `剖切 ${Math.round(doc.view.clip * 100)}%`}>
+        <Toggle label="箱体线框" checked={props.view.box} onChange={() => props.onToggleBox()} />
+        <Toggle label="尺寸标注" checked={props.view.dims} onChange={() => props.onToggleDims()} />
+        <Toggle label="接线模式" checked={props.view.wire} onChange={() => props.onToggleWire()} />
         <Slide
           label="剖切位置"
           value={doc.view.clip}
@@ -544,6 +552,13 @@ export function RightPanel(props: {
           onChange={(v) => st.setView({ clip: v })}
           fmt={(v: number) => (v >= 0.999 ? '关闭' : `${Math.round(v * 100)}%`)}
         />
+        <div className="btn-row">
+          <Button onClick={() => st.setView({ clip: doc.view.clip >= 0.999 ? 0.55 : 1 })}>
+            {doc.view.clip >= 0.999 ? '剖切一半' : '取消剖切'}
+          </Button>
+          <Button onClick={() => props.onImmersive()}>沉浸模式</Button>
+        </div>
+        <p className="tip">剖切跟着箱体厚度方向切一刀，用来检查内部排布；沉浸模式隐掉两侧面板只看模型，Esc 退出。</p>
       </Section>
 
       <Section title="装配动画" tab="view" hint={`合箱 ${Math.round(doc.view.explode * 100)}%`}>

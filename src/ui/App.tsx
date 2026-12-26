@@ -51,6 +51,7 @@ export function App(): React.ReactElement {
   const [exportOpen, setExportOpen] = React.useState(false);
   const viewRef = React.useRef<'iso' | 'front' | 'top' | 'right'>('iso');
   const [savedAt, setSavedAt] = React.useState<number | null>(null);
+  const [, setViewTick] = React.useState(0);
 
   const say = React.useCallback((s: string) => {
     setToast(s);
@@ -238,6 +239,7 @@ export function App(): React.ReactElement {
         st.setMode('select');
         st.setWireFrom(null);
         setPreview(false);
+        setImmersive(false);
         return;
       }
       if (ev.key === 'f' || ev.key === 'F') {
@@ -383,6 +385,7 @@ export function App(): React.ReactElement {
     const next = list[(cur + d + list.length) % list.length];
     viewRef.current = next;
     vpRef.current?.setView(next);
+    setViewTick((t) => t + 1);
   };
   const kb = () => {
     const t = savedAt ? new Date(savedAt) : null;
@@ -403,27 +406,49 @@ export function App(): React.ReactElement {
           <span className="logo" />
           <span className="brand-txt">
             <b>PACKFORGE</b>
-            <em>电池包结构设计 · v0.9</em>
+            <em>Pack Structure Studio</em>
           </span>
         </div>
-        <input
-          className="title-inp"
-          value={doc.name}
-          onChange={(e) => useStore.getState().rename(e.target.value)}
-          spellCheck={false}
-        />
-        <div className="spacer" />
-        <div className="tb-group">
-          <button type="button" className="ti" title="撤销（Ctrl+Z）" disabled={past === 0} onClick={undo}>↶</button>
-          <button type="button" className="ti" title="重做（Ctrl+Shift+Z）" disabled={future === 0} onClick={redo}>↷</button>
+        <div className="proj">
+          <input
+            className="title-inp"
+            value={doc.name}
+            onChange={(e) => useStore.getState().rename(e.target.value)}
+            spellCheck={false}
+            title="点这里改工程名"
+          />
+          <span className="proj-meta">
+            <span>{doc.packs.length} 包</span>
+            <i className="sep" />
+            <span>{der.elec.cellCount} 芯</span>
+            <i className="sep" />
+            <span>{der.elec.series}S{der.elec.parallel}P</span>
+            <i className="sep" />
+            <span>{kb()}</span>
+          </span>
         </div>
-        <div className="tb-group">
+        <div className="spacer" />
+        <div className="seg" role="group" aria-label="视图">
           {viewBtns.map((v) => (
-            <button key={v.k} type="button" className="tb" title={`${v.label}视图`} onClick={() => vpRef.current?.setView(v.k)}>
+            <button
+              key={v.k}
+              type="button"
+              className={viewRef.current === v.k ? 'tb on' : 'tb'}
+              title={`${v.label}视图`}
+              onClick={() => {
+                viewRef.current = v.k;
+                vpRef.current?.setView(v.k);
+                setViewTick((t) => t + 1);
+              }}
+            >
               {v.label}
             </button>
           ))}
           <button type="button" className="tb" title="缩放到适合（F）" onClick={() => vpRef.current?.fitView()}>适配</button>
+        </div>
+        <div className="tb-group plain">
+          <button type="button" className="ti" title="撤销（Ctrl+Z）" disabled={past === 0} onClick={undo}>↶</button>
+          <button type="button" className="ti" title="重做（Ctrl+Shift+Z）" disabled={future === 0} onClick={redo}>↷</button>
         </div>
         <div className="tb-group">
           <button
@@ -447,18 +472,21 @@ export function App(): React.ReactElement {
               vpRef.current?.setDims(v);
             }}
           >标注</button>
-        </div>
-        <div className="tb-group">
-          <button type="button" className="tb" title="截图当前视图" onClick={onShot}>截图</button>
-          <button type="button" className="tb" title="导入 STEP / STL / GLB / 工程 JSON" onClick={() => setImportOpen(true)}>导入</button>
-          <button type="button" className="tb" title="保存工程到本地（.json）" onClick={onSave}>保存</button>
-          <button type="button" className="tb" title="导出工程 / 展开图 / BOM / 模型" onClick={() => setExportOpen(true)}>导出</button>
-          <button type="button" className="tb narrow-hide" title="新建（清空当前编辑）" onClick={() => { if (window.confirm('新建将清空当前编辑，确定？')) useStore.getState().loadDemo(); }}>新建</button>
-        </div>
-        <div className="tb-group">
-          <button type="button" className={`tb${mode === 'wire' ? ' on' : ''}`} title="接线模式（W）" onClick={() => useStore.getState().setMode(mode === 'wire' ? 'select' : 'wire')}>
+          <button
+            type="button"
+            className={`tb${mode === 'wire' ? ' on' : ''}`}
+            title="接线模式（W）"
+            onClick={() => useStore.getState().setMode(mode === 'wire' ? 'select' : 'wire')}
+          >
             {mode === 'wire' ? '接线中' : '接线'}
           </button>
+        </div>
+        <div className="tb-group">
+          <button type="button" className="tb" title="导入 STEP / STL / GLB / 工程 JSON" onClick={() => setImportOpen(true)}>导入</button>
+          <button type="button" className="tb" title="保存工程到本地（.json）" onClick={onSave}>保存</button>
+          <button type="button" className="tb acc" title="导出工程 / 展开图 / BOM / 模型" onClick={() => setExportOpen(true)}>导出</button>
+        </div>
+        <div className="tb-group">
           <button type="button" className="tb narrow-hide" title="导入 STEP / STL / GLB 参考件" onClick={() => refFileRef.current?.click()}>参考件</button>
           {refInfo ? (
             <span className="ref-chip">
@@ -478,9 +506,6 @@ export function App(): React.ReactElement {
               <button type="button" onClick={() => { vpRef.current?.clearReference(); setRefInfo(null); void clearRef().catch(() => undefined); }}>移除</button>
             </span>
           ) : null}
-          <button type="button" className="tb acc" title="隐藏所有面板，只看模型" onClick={() => setImmersive((v) => !v)}>
-            {immersive ? '退出' : '沉浸'}
-          </button>
           <button type="button" className="tb more-btn" title="更多" onClick={() => setMore((v) => !v)}>⋯</button>
           {more ? (
             <div className="more-pop">
@@ -505,6 +530,20 @@ export function App(): React.ReactElement {
                   setExportOpen(true);
                 }}
               >导出…</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMore(false);
+                  onShot();
+                }}
+              >截图当前视图</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMore(false);
+                  setImmersive(true);
+                }}
+              >沉浸模式</button>
             </div>
           ) : null}
         </div>
@@ -542,6 +581,65 @@ export function App(): React.ReactElement {
         <button className="panel-tg" type="button" onClick={() => setShowPanel((v) => !v)}>
           {showPanel ? '收起面板' : '展开面板'}
         </button>
+        {der.elec.cellCount === 0 && !importOpen ? (
+          <div className="cv-empty">
+            <h4>这个包还没有电芯</h4>
+            <p>先从画布左下角的型号条拖一颗进来，或者直接按行列铺一版，再拖箭头做阵列、拉伸箱体。</p>
+            <div className="cv-steps">
+              <div className="cv-step"><i>1</i>选型号 → 拖进画布</div>
+              <div className="cv-step"><i>2</i>「生成布局」按行列批量排布</div>
+              <div className="cv-step"><i>3</i>拖绿 / 蓝 / 红箭头阵列复制</div>
+            </div>
+            <div className="cv-acts">
+              <button type="button" className="btn primary" onClick={() => {
+                  useStore.getState().resizeGrid(4, 3);
+                  say('已生成 4 × 3 布局');
+                  window.setTimeout(() => vpRef.current?.fitView(), 60);
+                }}>
+                生成 4 × 3
+              </button>
+              <button type="button" className="btn" onClick={() => setImportOpen(true)}>导入 STEP</button>
+            </div>
+          </div>
+        ) : null}
+        <div className="hud">
+          <div className="hud-cell brand">
+            <span className="hud-k">电芯</span>
+            <span className="hud-v">
+              {der.elec.cellCount}
+              <small>颗</small>
+            </span>
+          </div>
+          <div className="hud-cell">
+            <span className="hud-k">串并 · 电压</span>
+            <span className={der.elec.cellCount > 0 ? 'hud-v' : 'hud-v idle'}>
+              {der.elec.cellCount > 0 ? `${der.elec.series}S${der.elec.parallel}P` : '—'}
+              {der.elec.cellCount > 0 ? <small>{der.elec.voltage}V</small> : null}
+            </span>
+          </div>
+          <div className="hud-cell">
+            <span className="hud-k">容量 · 能量</span>
+            <span className={der.elec.cellCount > 0 ? 'hud-v' : 'hud-v idle'}>
+              {der.elec.cellCount > 0 ? der.elec.capacityAh : '—'}
+              {der.elec.cellCount > 0 ? <small>Ah · {der.elec.energyKwh}kWh</small> : null}
+            </span>
+          </div>
+          <div className="hud-cell">
+            <span className="hud-k">{der.elec.cellCount > 0 ? '包体尺寸' : '内腔尺寸'}</span>
+            <span className="hud-v">
+              {der.elec.cellCount > 0
+                ? `${der.size.x.toFixed(0)}×${der.size.y.toFixed(0)}×${der.size.z.toFixed(0)}`
+                : `${doc.enclosure.w}×${doc.enclosure.h}×${doc.enclosure.d}`}
+              <small>mm</small>
+            </span>
+          </div>
+          <div className={`hud-cell ${der.elec.cellCount === 0 ? '' : der.collisions.length > 0 ? 'bad' : 'ok'}`}>
+            <span className="hud-k">干涉</span>
+            <span className={der.elec.cellCount === 0 ? 'hud-v idle' : 'hud-v'}>
+              {der.elec.cellCount === 0 ? '—' : der.collisions.length > 0 ? `${der.collisions.length} 处` : '通过'}
+            </span>
+          </div>
+        </div>
         <CellPicker
           compact={compact}
           onDragType={(id) => { dragType.current = id; }}
@@ -549,6 +647,12 @@ export function App(): React.ReactElement {
         />
         <RightPanel
           der={der}
+          view={{ box: wallBox, dims, wire: mode === 'wire' }}
+          onToggleBox={() => setWallBox((v) => !v)}
+          onToggleDims={() => setDims((v) => !v)}
+          onToggleWire={() => useStore.getState().setMode(mode === 'wire' ? 'select' : 'wire')}
+          onImmersive={() => setImmersive(true)}
+          onShot={onShot}
           onPreview={() => setPreview(true)}
           onExportDxf={onExportDxf}
           onToast={say}
@@ -597,6 +701,9 @@ export function App(): React.ReactElement {
             </div>
           ) : null}
         </div>
+        {immersive ? (
+          <button className="imm-exit" type="button" onClick={() => setImmersive(false)}>退出沉浸 · Esc</button>
+        ) : null}
         {toast ? <div className="toast">{toast}</div> : null}
       </main>
 
