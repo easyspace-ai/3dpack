@@ -2,15 +2,27 @@ import React from 'react';
 import type { Viewport } from '../view/Viewport';
 import { Button } from './fields';
 
-export type ExportKind = 'kit' | 'json' | 'link' | 'dxf' | 'bom' | 'stl' | 'glb' | 'parts' | 'report' | 'wiring';
+export type ExportKind =
+  | 'kit'
+  | 'json'
+  | 'link'
+  | 'dxf'
+  | 'bom'
+  | 'quote'
+  | 'stl'
+  | 'glb'
+  | 'step'
+  | 'parts'
+  | 'report'
+  | 'wiring';
 
 /**
- * 导出面板：工程 / 展开图 / BOM / 三角网格。
- * STEP 需要 OpenCascade 的写模块（当前内核只读），所以给 STL / GLB。
+ * 导出面板：工程 / 展开图 / BOM / 三角网格 / STEP。
+ * STEP 由本项目自己写（面片曲面壳，每个零件一个 PRODUCT），SolidWorks / Fusion 直接能开。
  */
 export function ExportDialog(props: {
   onClose: () => void;
-  onExport: (kind: ExportKind) => void;
+  onExport: (kind: ExportKind) => void | Promise<void>;
   onToast: (s: string) => void;
   vp: Viewport | null;
 }): React.ReactElement {
@@ -18,7 +30,12 @@ export function ExportDialog(props: {
 
   const run = async (kind: ExportKind): Promise<void> => {
     if (kind !== 'stl' && kind !== 'glb') {
-      props.onExport(kind);
+      setBusy(kind);
+      try {
+        await props.onExport(kind);
+      } finally {
+        setBusy(null);
+      }
       return;
     }
     if (!props.vp) {
@@ -58,6 +75,11 @@ export function ExportDialog(props: {
     { k: 'link', title: '分享链接（复制即发）', sub: '整个方案压进网址，微信/飞书发一条，对方打开就是这套方案' },
     { k: 'dxf', title: '展开图 .dxf', sub: '箱体折弯展开 + 电芯参考线，给钣金/激光' },
     { k: 'bom', title: 'BOM .csv', sub: '电芯 / 汇流排 / 结构件清单' },
+    {
+      k: 'step',
+      title: '装配 .step',
+      sub: '每件一个实体的曲面壳，SolidWorks / Fusion / FreeCAD 直接打开量尺寸、做装配（给客户/钣金厂）',
+    },
     { k: 'stl', title: '模型 .stl', sub: '电芯 + 箱体三角网格，可进任意 CAD' },
     { k: 'glb', title: '模型 .glb', sub: '带材质颜色，可进 Blender / 网页' },
     { k: 'parts', title: '分件 .zip', sub: '每件一个 STL + 展开图 + BOM + 工程，给钣金/激光/切片' },
@@ -90,8 +112,8 @@ export function ExportDialog(props: {
             ))}
           </div>
           <div className="dlg-note">
-            STEP 导出需要 OpenCascade 的写模块（当前 occt-import-js 只支持读），所以这里给 STL / GLB；
-            两个都能被 SolidWorks / Fusion / Rhino 直接打开。
+            需要「能进别人的 CAD」的文件选 <b>装配 .step</b>（每个零件一个实体，带中文零件名）；
+            只需要看形状、切片或 3D 打印选 STL / GLB。STEP 由本机生成，不上传任何服务器。
           </div>
         </div>
         <div className="modal-foot dlg-foot">

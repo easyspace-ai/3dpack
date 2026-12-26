@@ -14,6 +14,7 @@ import { checkCollisions } from '../collision';
 import { buildBom } from '../bom';
 import { BUS_MATERIALS, checkLoad, compareThickness } from '../eleccheck';
 import { barsToSvg } from '../../io/svg';
+import { partsToStep, stepString } from '../../io/stepWrite';
 import { useStore } from '../../doc/store';
 import { HOLDER_DEFAULT, geomToStl, holderMesh, holderPlate, splitPlate } from '../holder';
 import { makeZip } from '../../io/zip';
@@ -1498,5 +1499,86 @@ describe('v3.6 新建工程', () => {
     expect(der.collisions).toHaveLength(0);
     // 0 芯时包尺寸本就是 0（UI 改显示内腔尺寸），但不能出 NaN
     expect([...der.bbox.min, ...der.bbox.max].every((v) => Number.isFinite(v))).toBe(true);
+  });
+});
+
+/* ───────── v3.7 装配 STEP 写出 ───────── */
+describe('v3.7 STEP 写出', () => {
+  const tri = (a: number[], b: number[], c: number[]): Float32Array =>
+    new Float32Array([...a, ...b, ...c]);
+
+  it('非 ASCII 名字按 \\X2\\ 转义，引号加倍', () => {
+    expect(stepString('箱体外壳')).toBe("'\\X2\\7BB14F53591658F3\\X0\\'");
+    expect(stepString("it's")).toBe("'it''s'");
+  });
+
+  it('空零件 / 全是退化三角时返回空串', () => {
+    expect(partsToStep([], { title: 't' })).toBe('');
+    // 三点共线 → 零法向，整件被跳过，不该写出半个文件
+    expect(partsToStep([{ name: 'x', position: tri([0, 0, 0], [1, 0, 0], [2, 0, 0]) }])).toBe('');
+    const text = partsToStep(
+      [{ name: '板', position: tri([0, 0, 0], [10, 0, 0], [0, 10, 0]) }],
+      { title: '测试', at: new Date('2026-12-26T00:00:00Z') },
+    );
+    expect(text.startsWith('ISO-10303-21;')).toBe(true);
+    expect(text.trimEnd().endsWith('END-ISO-10303-21;')).toBe(true);
+    expect(text).toContain('SHELL_BASED_SURFACE_MODEL');
+    expect(text).toContain('SI_UNIT(.MILLI.,.METRE.)');
+    expect(text).toContain('POLY_LOOP');
+  });
+
+  it('引用全部有定义、编号不撞号（STEP 解析器的硬要求）', () => {
+    const box = (dx: number): Float32Array => {
+      const v = [
+        [0, 0, 0], [dx, 0, 0], [dx, 40, 0], [0, 40, 0],
+        [0, 0, 60], [dx, 0, 60], [dx, 40, 60], [0, 40, 60],
+      ];
+      const f = [[0, 3, 2], [0, 2, 1], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [3, 7, 6], [3, 6, 2], [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5]];
+      const pos: number[] = [];
+      for (const t of f) for (const i of t) pos.push(...v[i]!);
+      return new Float32Array(pos);
+    };
+    const text = partsToStep([
+      { name: '箱体', position: box(340) },
+      { name: '铜排', position: box(80) },
+    ]);
+    const defined = new Set<number>();
+    const refs: number[] = [];
+    for (const line of text.split('\n')) {
+      const m = /^#(\d+)=/.exec(line);
+      if (m) defined.add(Number(m[1]));
+      for (const r of line.matchAll(/#(\d+)/g)) refs.push(Number(r[1]));
+    }
+    expect(refs.filter((n) => !defined.has(n))).toEqual([]);
+    expect(defined.size).toBe(Math.max(...defined));
+    expect((text.match(/SHELL_BASED_SURFACE_MODEL/g) ?? []).length).toBe(2);
+    expect((text.match(/NEXT_ASSEMBLY_USAGE_OCCURRENCE/g) ?? []).length).toBe(2);
+  });
+
+  it('退化三角（三点共线）被跳过，不会写出零法向的面', () => {
+    const text = partsToStep([
+      {
+        name: '退化',
+        position: new Float32Array([
+          0, 0, 0, 10, 0, 0, 20, 0, 0,
+          0, 0, 0, 10, 0, 0, 0, 10, 0,
+        ]),
+      },
+    ]);
+    expect((text.match(/FACE_SURFACE/g) ?? []).length).toBe(1);
+  });
+
+  it('索引化几何与顺序几何结果一致', () => {
+    const a = partsToStep([
+      { name: 'p', position: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]) },
+    ]);
+    const b = partsToStep([
+      {
+        name: 'p',
+        position: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]),
+        index: new Uint32Array([0, 1, 2]),
+      },
+    ]);
+    expect(a.length).toBe(b.length);
   });
 });

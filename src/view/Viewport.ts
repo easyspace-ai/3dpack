@@ -1780,8 +1780,30 @@ export class Viewport {
     return mergeGeometries(cleaned, false);
   }
 
-  async exportMesh(kind: 'stl' | 'glb'): Promise<Blob | null> {
-    const geo = this.flattenForExport();
+  /**
+   * 装配 STEP（面片曲面壳）：每个零件一个 PRODUCT，文件名/零件名带中文。
+   * 给客户或钣金厂丢进 SolidWorks / Fusion / FreeCAD 当参考件、量尺寸、做装配。
+   */
+  async exportStep(title: string): Promise<{ blob: Blob; parts: number; tris: number } | null> {
+    const list = this.collectParts();
+    if (list.length === 0) return null;
+    const { partsToStep } = await import('../io/stepWrite');
+    let tris = 0;
+    const input = list.map((p) => {
+      const pos = p.geom.getAttribute('position');
+      const idx = p.geom.getIndex();
+      tris += (idx ? idx.count : pos.count) / 3;
+      return {
+        name: p.name,
+        position: pos.array as unknown as Float32Array,
+        index: idx ? (idx.array as unknown as Uint32Array) : null,
+      };
+    });
+    const text = partsToStep(input, { title: title || 'PackForge' });
+    return { blob: new Blob([text], { type: 'model/step' }), parts: list.length, tris };
+  }
+
+  async exportMesh(kind: 'stl' | 'glb'): Promise<Blob | null> {    const geo = this.flattenForExport();
     if (!geo) return null;
     const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x9fb4cc, metalness: 0.2, roughness: 0.75 }));
     if (kind === 'stl') {

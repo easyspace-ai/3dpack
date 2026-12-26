@@ -30,6 +30,10 @@ export interface KitInput {
   wiringSvg: string | null;
   /** 分件 STL（已按世界坐标摆好） */
   parts: { name: string; data: Uint8Array<ArrayBuffer> }[];
+  /** 装配 STEP 文本；体积过大会为 null（说明里注明） */
+  step?: string | null;
+  /** 报价单 HTML；没填价格时为 null */
+  quoteHtml?: string | null;
   /** BOM CSV（不含 BOM 头，函数内补） */
   bomCsv: string;
   /** 工程 JSON */
@@ -91,6 +95,10 @@ export function kitReadme(inp: KitInput): string {
     inp.printHtml ? '                        打印必须选「实际大小 / 100%」，否则不是 1:1。' : '',
     `模型/stl/*.stl          ${inp.parts.length} 个零件，二进制 STL，单位 mm，已按装配位置摆好；`,
     '                        可整体导入切片软件打印，也可单独取件。',
+    inp.step
+      ? '模型/装配.step        装配体 STEP（每件一个实体，带中文零件名），给客户的 CAD 里量尺寸 / 做装配。'
+      : '模型/（无 STEP）      本次未附 STEP（方案模型过大会撑爆 ZIP，可在导出面板单独出 .step）。',
+    inp.quoteHtml ? '报价/报价单.html       A4 单页报价：参数 + 物料金额 + 工时损耗 + 毛利，打印即 PDF。' : '',
     'BOM.csv               物料清单（UTF-8 带 BOM，Excel 双击不乱码）。',
     '工程.packproj.json    完整工程参数，可重新导入 PackForge 继续改。',
     '',
@@ -123,6 +131,8 @@ export function kitEntries(inp: KitInput): ZipEntry[] {
     list.push({ name: `模型/stl/${nm}.stl`, data: p.data });
   }
   list.push({ name: 'BOM.csv', data: enc.encode(`\ufeff${inp.bomCsv}`) });
+  if (inp.step) list.push({ name: '模型/装配.step', data: enc.encode(inp.step) });
+  if (inp.quoteHtml) list.push({ name: '报价/报价单.html', data: enc.encode(inp.quoteHtml) });
   list.push({ name: '工程.packproj.json', data: enc.encode(inp.projectJson) });
   list.push({ name: '说明.txt', data: enc.encode(kitReadme(inp)) });
   return list;

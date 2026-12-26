@@ -28,6 +28,7 @@ import { wiringSvg } from '../io/wiringSheet';
 import { barsPrintSheet } from '../io/printSheet';
 import { pathLength } from '../geo/bar';
 import { buildDeliveryKit } from '../io/deliveryKit';
+import { partsToStep } from '../io/stepWrite';
 import { geomToStl } from '../domain/holder';
 
 const SHORTCUTS = 'Ctrl+K 搜动作 · 拖箭头阵列 · 拖角点拉伸 · 滚轮缩放 · 右键平移 · Del 删除 · Ctrl+Z 撤销 · W 接线';
@@ -572,6 +573,25 @@ export function App(): React.ReactElement {
       return;
     }
     const pd = der.active;
+    // 装配 STEP 一起塞进包里；超过 24MB 就跳过（说明.txt 会注明），免得 ZIP 打不开
+    let stepText: string | null = null;
+    try {
+      const t = partsToStep(
+        parts.map((p) => {
+          const pos = p.geom.getAttribute('position');
+          const idx = p.geom.getIndex();
+          return {
+            name: p.name,
+            position: pos.array as unknown as Float32Array,
+            index: idx ? (idx.array as unknown as Uint32Array) : null,
+          };
+        }),
+        { title: doc.name || 'PACKFORGE' },
+      );
+      stepText = t.length > 0 && t.length <= 24 * 1024 * 1024 ? t : null;
+    } catch {
+      stepText = null;
+    }
     const { blob, files } = buildDeliveryKit({
       project: doc.name || '未命名项目',
       at: new Date().toLocaleString('zh-CN', { hour12: false }),
@@ -580,6 +600,7 @@ export function App(): React.ReactElement {
       printHtml: printHtmlOf(),
       wiringSvg: wiringSvgOf(),
       parts: parts.map((p) => ({ name: p.name, data: geomToStl(p.geom) })),
+      step: stepText,
       bomCsv: bomToCsv(der.bom),
       projectJson: toProject(doc),
       checks: reportChecks(),
@@ -598,13 +619,39 @@ export function App(): React.ReactElement {
     say(`出车间包已导出：${files} 个文件（报告 / 图纸 / 纸样 / ${parts.length} 件 STL / BOM / 工程）`);
   };
 
-  const onExport = (kind: ExportKind): void => {
+  /** 装配 STEP：每件一个 PRODUCT，丢进 SolidWorks / Fusion 就能量尺寸、做装配 */
+  const onExportStep = (): void => {
+    const vp = vpRef.current;
+    if (!vp) {
+      say('视口还没准备好');
+      return;
+    }
+    void (async () => {
+      say('正在生成 STEP…');
+      try {
+        const r = await vp.exportStep(doc.name || 'PACKFORGE');
+        if (!r) {
+          say('当前没有可导出的模型');
+          return;
+        }
+        downloadBlob(`${doc.name || 'pack'}.step`, r.blob);
+        say(
+          `STEP 已导出 · ${r.parts} 件 / ${(r.tris / 1000).toFixed(1)}k 三角 / ${(r.blob.size / 1024 / 1024).toFixed(2)} MB`,
+        );
+      } catch (e) {
+        say(`STEP 生成失败：${e instanceof Error ? e.message : String(e)}`);
+      }
+    })();
+  };
+
+  const onExport = (kind: ExportKind): void | Promise<void> => {
     if (kind === 'kit') onExportKit();
     else if (kind === 'wiring') onExportWiring();
     else if (kind === 'json') onSave();
-    else if (kind === 'link') onShare();
+    else if (kind === 'link') return onShare();
     else if (kind === 'dxf') onExportDxf();
     else if (kind === 'bom') onExportBom();
+    else if (kind === 'step') onExportStep();
     else if (kind === 'parts') onExportParts();
     else if (kind === 'report') onExportReport();
   };
@@ -820,14 +867,15 @@ export function App(): React.ReactElement {
       { id: 'e-rot', group: '编辑', title: '旋转选中电芯 90°', run: () => useStore.getState().rotateSelected() },
       { id: 'f-import', group: '文件', title: '导入（STEP / STL / GLB / 工程 JSON）', run: () => setImportOpen(true) },
       { id: 'f-export', group: '文件', title: '导出（面板）', run: () => setExportOpen(true) },
-      { id: 'f-kit', group: '文件', title: '出车间包（报告+图纸+STL+BOM）', kw: 'zip 发货 车间', run: onExportKit },
+      { id: 'f-kit', group: '文件', title: '出车间包（报告+图纸+STL+STEP+BOM）', kw: 'zip 发货 车间', run: onExportKit },
+      { id: 'f-step', group: '文件', title: '导出装配 STEP（SolidWorks / Fusion 能开）', kw: 'step cad sw 客户 模型', run: onExportStep },
       { id: 'f-wiring', group: '文件', title: '接线示意图（编号+极性+铜排）', kw: 'svG 工位 装配', run: onExportWiring },
       { id: 'f-report', group: '文件', title: '工程报告（A4，打印即 PDF）', run: onExportReport },
       { id: 'f-json', group: '文件', title: '保存工程 .json 到本地', run: onSave },
       { id: 'f-proj', group: '文件', title: '工程库（本机多方案）', kw: '存档 切换 我的工程', run: () => setProjOpen(true) },
       { id: 'c-insp', group: '检查', title: '体检（全部检查项）', kw: '自检 干涉 余量 压降', run: () => setInspOpen(true) },
     ];
-  }, [undo, redo, deleteSelected, onExportKit, onExportWiring, onExportReport, onSave, onShare]);
+  }, [undo, redo, deleteSelected, onExportKit, onExportWiring, onExportReport, onExportStep, onSave, onShare]);
 
   const viewBtns = [
     { k: 'iso', label: '等轴' },

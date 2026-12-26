@@ -2074,3 +2074,44 @@ v2.2 的「汇流排 1:1 纸样」是**剪刀用的**：毫米原值、切块分
 - `vitest` +2 → **117 passed**（空白 0 芯 / 示例 12 芯 / 空白能跑 derive 且 bbox 不出 NaN）。
 - `tsc` / `build` / `verify:step 5/5` 全绿；`s-cmd` / `s-projects` / `s-mobile` 回归无变化（`溢出 390`、体检 1 项、工程库列表一致）。
 - 截图：`docs/shots/ui-v36-newdoc.png`、`docs/shots/ui-v36-blank.png`；场景 `scripts/scenarios/s-newdoc.mjs`。
+
+---
+
+## 52 v3.7 装配 STEP 导出（自研 faceted 写出）
+
+### 52.1 问题
+导出面板此前只有 STL / GLB。车间能拿 STL 看形状、切片，但**客户和正规工程团队要的是 STEP**：能进 SolidWorks / Fusion / CATIA 当参考件、能量尺寸、能装到整包总成里。STL 进 CAD 只是一堆三角面，改不了孔、量不准面。这一条卡住了整条对外协作链——也是这份调研里最硬的缺口。
+
+### 52.2 为什么不用 OpenCascade 写模块
+`occt-import-js` 只做读。完整 `opencascade.js` 的写模块要拖 30MB 级 WASM，且要把我们的三角网格重新拟合成 B-rep 曲面（拟合结果与原设计不一定一致）。**我们的几何本来就是网格**，所以写「面片曲面壳」才是诚实的表达：
+
+```
+SHELL_BASED_SURFACE_MODEL → OPEN_SHELL → FACE_SURFACE(PLANE) → FACE_OUTER_BOUND → POLY_LOOP → CARTESIAN_POINT
+```
+
+每个零件一套 `PRODUCT / PRODUCT_DEFINITION_FORMATION / PRODUCT_DEFINITION / PRODUCT_DEFINITION_SHAPE / SHAPE_REPRESENTATION`，再用 `NEXT_ASSEMBLY_USAGE_OCCURRENCE` + `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`（含单位 `ITEM_DEFINED_TRANSFORMATION`）挂到根 `ASSY` 下——**在 CAD 里就是一棵带中文零件名的装配树**，而不是一坨网格。
+
+### 52.3 实现要点（`src/io/stepWrite.ts`，纯字符串，零依赖）
+- **单位**：文件里声明 `SI_UNIT(.MILLI.,.METRE.)`，几何坐标直接写 mm，与图纸/展开图口径一致（不声明单位的话 CAD 会按 1m 或英寸猜）。
+- **体积**：顶点按 0.001mm 量化去重（全局共用一张点表），方向向量按 5 位小数去重；12 芯示例 2352 三角 → 639KB，随三角形线性增长。
+- **中文零件名**：STEP 只能放 ASCII，非 ASCII 走 `\X2\XXXX\X0\`（UTF-16 十六进制）转义，代理对也正确；单引号按 `''` 加倍。
+- **退化三角**：三点共线 / 重合的三角形法向为零，直接跳过——写进去会让 CAD 报「无法构造平面」。
+- **兜底**：`collectParts()` 返回空 → 空串，UI 提示「当前没有可导出的模型」。
+- **出车间包**：STEP 也一起打进 `模型/装配.step`；超过 24MB 就跳过并写进 `说明.txt`，避免 ZIP 解压不动。
+
+### 52.4 踩坑：编号游标差一位 → OCCT 报 Unresolved Reference
+第一版生成的文件能被读回，但控制台一直有一行 `StepReaderData : Unresolved Reference : Fails Count : 1`。原因是上下文五条实体（`GEOMETRIC_REPRESENTATION_CONTEXT` / 三个单位 / `UNCERTAINTY_MEASURE`）是手动 push 的，游标只 `id += 4`，于是下一条实体与 `#unc` 撞号、覆盖了它，引用它的地方就悬空。
+修法：`id += 5`，并把这件事写成两条**结构性单测**——「所有 `#N` 引用都必须指向已定义实体」「实体编号必须连续无撞号」。这类错误 CAD 界面里只表现为「导入后少一块」，很难肉眼发现，必须靠断言锁死。
+
+### 52.5 实测（CDP，1280×720）
+| 项 | 结果 |
+| --- | --- |
+| 导出面板 | 11 项，新增「装配 .step」 |
+| 点「装配 .step」 | 下载 `未命名项目.step`，639KB，toast 报 `件数 / 三角数 / MB` |
+| OCCT 回读（`scripts/verify-stepwrite.mjs` 同款内核） | `success=true`、80 个 mesh、2352 三角、bbox `340 × 288 × 584`（含箱体与电芯）、零件名如「电池包 A-保护板」「电池包 A-环氧板」都在 |
+| 命令面板 | 新增 `f-step`（kw `step cad sw 客户 模型`） |
+
+- `vitest` +5 → **122 passed**（`\X2\` 转义与引号加倍 / 空件与全退化三角返回空串 / 引用全定义 + 编号连续 + 两件两 NAUO / 退化三角跳过 / 索引与非索引一致）。
+- 新增回归 `node --experimental-strip-types scripts/verify-stepwrite.mjs`：文件头尾、实体引用、单位、2 个零件、24 三角、bbox `340 × 236 × 580`、OCCT 读回全通过。
+- `tsc` / `build` / `verify:step 5/5` 全绿。
+- 截图：`docs/shots/ui-v37-step.png`；场景 `scripts/scenarios/s-step.mjs`。
