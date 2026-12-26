@@ -9,6 +9,7 @@ import { TypeDialog } from './TypeDialog';
 import { NumPanel } from './NumPanel';
 import { ImportDialog } from './ImportDialog';
 import { ExportDialog } from './ExportDialog';
+import { saveRef, loadRef, clearRef } from '../io/refStore';
 import { bomToCsv } from '../domain/bom';
 import { flatsToDxf } from '../io/dxf';
 import { download, fromProject, toProject } from '../io/project';
@@ -145,6 +146,19 @@ export function App(): React.ReactElement {
     } catch {
       /* 忽略损坏的本地缓存 */
     }
+
+    // 参考件（导入的 STEP/STL/GLB）单独存 IndexedDB：刷新后自动挂回，不用重新解析
+    void loadRef()
+      .then(async (rec) => {
+        if (!rec) return;
+        const v2 = vpRef.current;
+        if (!v2) return;
+        const r = await v2.importReferenceGLB(rec.glb, rec.meta.name);
+        if (!r) return;
+        v2.setReferenceScale(rec.meta.scale || 1);
+        setRefInfo({ name: r.name, scale: rec.meta.scale || 1, size: r.size });
+      })
+      .catch(() => undefined);
 
     const unsub = useStore.subscribe((s, prev) => {
       const v = vpRef.current;
@@ -285,6 +299,16 @@ export function App(): React.ReactElement {
     say('截图已保存');
   };
 
+  /** 把当前参考件烘成 GLB 存进 IndexedDB，刷新后自动挂回 */
+  const persistRef = (name: string, scale: number): void => {
+    const vp = vpRef.current;
+    if (!vp) return;
+    void vp
+      .exportReferenceGLB()
+      .then((buf) => (buf ? saveRef(buf, { name, scale }) : null))
+      .catch(() => undefined);
+  };
+
   const onRefFile = (file: File): void => {
     const vp = vpRef.current;
     if (!vp) return;
@@ -294,6 +318,7 @@ export function App(): React.ReactElement {
         return;
       }
       setRefInfo({ name: r.name, scale: 1, size: r.size });
+      persistRef(r.name, 1);
       const [sx, sy, sz] = r.size;
       say(`参考件已载入：${r.name}　${Math.round(sx)}×${Math.round(sy)}×${Math.round(sz)} mm`);
     });
@@ -450,7 +475,7 @@ export function App(): React.ReactElement {
                 }}
               />
               <i>×</i>
-              <button type="button" onClick={() => { vpRef.current?.clearReference(); setRefInfo(null); }}>移除</button>
+              <button type="button" onClick={() => { vpRef.current?.clearReference(); setRefInfo(null); void clearRef().catch(() => undefined); }}>移除</button>
             </span>
           ) : null}
           <button type="button" className="tb acc" title="隐藏所有面板，只看模型" onClick={() => setImmersive((v) => !v)}>
@@ -615,7 +640,10 @@ export function App(): React.ReactElement {
           onOpenProject={onOpenFile}
           onObject={(obj, name) => {
             const r = vpRef.current?.loadReferenceObject(obj, name) ?? null;
-            if (r) setRefInfo({ name: r.name, scale: 1, size: r.size });
+            if (r) {
+              setRefInfo({ name: r.name, scale: 1, size: r.size });
+              persistRef(r.name, 1);
+            }
             return r;
           }}
           onApplied={() => {

@@ -1312,3 +1312,14 @@ CAD 里长边通常沿 X，而本项目的约定是 **X = 厚度、Z = 宽**。�
 - **dev 下页面内 `fetch` 11.9MB 单文件会 `Failed to fetch`（XHR `status 0`），8KB 的同目录文件正常**——浏览器注入测试改为 Range 分块（1.5MB × 8 段）拼 Blob，再 `DataTransfer` 赋给 `input[type=file]`，最后一个 `change` 事件即可。
 - 假进度条不能真读 occt 的进度（它不回调），所以只显示阶段名 + 秒数，避免「卡在 87%」的假精确。
 - `public/samples/` 里的大 STEP 属测试用临时文件，`.gitignore` 已挡 `*.step / *.stp`（`public/samples/` 下的两份小样例用 `!` 例外放行），避免仓库被 12MB 二进制撑大。
+
+### 26.7 参考件持久化（刷新不丢）
+
+导入的参考件原本只活在内存里，一刷新就没了，用户会觉得「白导一次」。现在导入成功后会立刻把参考件烘成 GLB 存进 **IndexedDB**（`packforge / ref`）：
+
+- 烘焙时把每个 mesh 的**世界矩阵烘进几何**、节点位置归零（`exportReferenceGLB()`），这样恢复时 `loadReferenceObject()` 再算一次对齐是幂等的，不会双重偏移；
+- 存的是 GLB 而不是原始 STEP：32S 套料 11.9MB / 解析 80 秒，烘成 GLB 后只有几 MB、加载不到 1 秒；
+- 启动顺序：恢复工程 doc → `setDoc` 同步视口 → `loadRef()` → `importReferenceGLB()` → 挂成半透明参考件并回填缩放；
+- 点顶栏参考件 chip 的「移除」会同时 `clearRef()` 清库，避免下次又冒出来。
+
+实测：导入 `cube.stp`（仅叠加模式）→ 刷新 → chip 与半透明立方体都在，无需重新解析。

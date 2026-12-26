@@ -1209,6 +1209,37 @@ export class Viewport {
     return { name, size: [Math.round(size.x * 10) / 10, Math.round(size.y * 10) / 10, Math.round(size.z * 10) / 10] };
   }
 
+  /** 把参考件烘成 GLB（世界矩阵烘进几何、位置归零），供 IndexedDB 持久化 */
+  async exportReferenceGLB(): Promise<ArrayBuffer | null> {
+    const src = this.refBase.children[0];
+    if (!src) return null;
+    const holder = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({ color: 0x9fb4cc, metalness: 0.1, roughness: 0.85 });
+    this.refBase.updateMatrixWorld(true);
+    src.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m.geometry) {
+        holder.add(new THREE.Mesh(m.geometry.clone().applyMatrix4(m.matrixWorld), mat));
+      }
+    });
+    if (holder.children.length === 0) return null;
+    const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
+    return (await new GLTFExporter().parseAsync(holder, { binary: true })) as ArrayBuffer;
+  }
+
+  /** 从 GLB 记录恢复参考件（刷新后自动挂回） */
+  async importReferenceGLB(buf: ArrayBuffer, name: string): Promise<{ name: string; size: [number, number, number] } | null> {
+    try {
+      const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+      const gltf = await new Promise<THREE.Object3D>((resolve, reject) => {
+        new GLTFLoader().parse(buf, '', (g) => resolve(g.scene), reject);
+      });
+      return this.loadReferenceObject(gltf, name);
+    } catch {
+      return null;
+    }
+  }
+
   /** 把电芯包 + 箱体合并成一个几何，导出 STL / GLB 给外部 CAD 用 */
   private flattenForExport(): THREE.BufferGeometry | null {
     const parts: THREE.BufferGeometry[] = [];
