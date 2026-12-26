@@ -1217,3 +1217,5 @@ ManualEdge { id, from:{cellId,pole}, to:{cellId,pole} }
 - 把极柱直径填 24（同端）：实际生效被夹到 `46*0.48 = 22.1`，视口不破面。
 
 单测补 2 条（45 passed）：`termSizeOf` 夹取规则、`terminals` 在两种布置下的坐标、`cellSig` 随参数变化、老存档 `termGap=0` 兜底。
+
+截图：`docs/shots/term-same-end.png`（同端并列，红蓝两柱间距 28）、`docs/shots/term-both-ends.png`（一顶一底，中心 φ22 正极、编号让位）。
