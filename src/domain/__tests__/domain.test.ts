@@ -22,6 +22,7 @@ import { flatToDxf, flatsToDxf } from '../../io/dxf';
 import { fromProject, toProject } from '../../io/project';
 import { cellSig } from '../../geo/cellMesh';
 import { alignScale, rotatedSize } from '../refAlign';
+import { buildReport, worstClearance, type ReportMeta } from '../../io/report';
 
 function first(doc: ReturnType<typeof createDoc>) {
   const pack = activePack(doc);
@@ -1061,5 +1062,52 @@ describe('参考件对位（v2.3）', () => {
   it('零尺寸或零目标时保持原缩放（不除零）', () => {
     expect(alignScale([0, 280, 155], 0, 340)).toBe(1);
     expect(alignScale([641, 280, 155], 2, 0)).toBe(1);
+  });
+});
+
+
+describe('工程报告（v2.4）', () => {
+  const meta: ReportMeta = {
+    project: '钜恒超容 32S 模组',
+    packName: '电池包 A',
+    savedAt: '2026/12/26 20:30:00',
+    elec: { cellCount: 12, series: 12, parallel: 1, voltage: 38.4, capacityAh: 280, energyKwh: 10.75, weightKg: 68.4 },
+    size: [295, 207, 528],
+    enc: { w: 340, h: 232, d: 580, wall: 2, shell: true, bendR: 2, k: 0.42 },
+    bms: { enabled: true, thickness: 8, rotate: 90, insulator: true, standoff: true },
+    clearance: { left: 22.5, right: 22.5, front: 26.1, back: 26.1, top: 24.8, bottom: 0 },
+    collisions: 0,
+    bars: { count: 13, totalLength: 4206, width: 30 },
+    cables: { count: 2, length: 380 },
+    balance: { wires: 12, length: 4206 },
+    checks: [{ label: '拓扑自检', value: '通过', ok: true }],
+    bom: [{ item: '电芯', spec: 'LF280K 280Ah 3.2V', qty: 12, unit: '只', note: '12S1P' }],
+  };
+
+  it('输出 A4 打印页 + 真实参数，不写虚构数据', () => {
+    const html = buildReport(meta);
+    expect(html).toContain('@page { size: A4 portrait; margin: 10mm; }');
+    expect(html).toContain('12S1P');
+    expect(html).toContain('38.4 V');
+    expect(html).toContain('10.75 kWh');
+    expect(html).toContain('295×207×528 mm');
+    expect(html).toContain('LF280K 280Ah 3.2V');
+    expect(html).toContain('4206');
+    // 无截图时给占位，不留空 img
+    expect(html).toContain('未附装配截图');
+    expect(html).not.toContain('<img src="undefined"');
+  });
+
+  it('余量最差值决定告警色：下 0mm → 黄，负数 → 红', () => {
+    expect(worstClearance(meta.clearance)).toBe(0);
+    expect(worstClearance({ ...meta.clearance, bottom: -3 })).toBe(-3);
+    expect(buildReport({ ...meta, collisions: 3, clearance: { ...meta.clearance, bottom: -3 } }))
+      .toContain('#c0392b');
+  });
+
+  it('物料与校验为空时不留空白表格', () => {
+    const html = buildReport({ ...meta, bom: [], checks: [] });
+    expect(html).toContain('暂无物料');
+    expect(html).toContain('暂无校验项');
   });
 });

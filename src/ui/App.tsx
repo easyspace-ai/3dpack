@@ -12,6 +12,7 @@ import { ExportDialog } from './ExportDialog';
 import { saveRef, loadRef, clearRef } from '../io/refStore';
 import { bomToCsv } from '../domain/bom';
 import { flatsToDxf } from '../io/dxf';
+import { buildReport } from '../io/report';
 import { download, downloadBlob, fromProject, toProject } from '../io/project';
 import { makeZip } from '../io/zip';
 import { geomToStl } from '../domain/holder';
@@ -354,11 +355,76 @@ export function App(): React.ReactElement {
     say(`已导出分件 ZIP：${parts.length} 件`);
   };
 
-  const onExport = (kind: 'json' | 'dxf' | 'bom' | 'stl' | 'glb' | 'parts'): void => {
+  /** 工程报告：A4 单页（打印即 PDF），附当前装配视角截图 */
+  const onExportReport = (): void => {
+    const pd = der.active;
+    const checks: { label: string; value: string; ok: boolean }[] = [
+      {
+        label: '拓扑自检',
+        value: pd.check.ok ? '通过' : `${pd.check.problems.length} 项异常`,
+        ok: pd.check.ok,
+      },
+      { label: '电芯干涉', value: der.collisions.length === 0 ? '无' : `${der.collisions.length} 对`, ok: der.collisions.length === 0 },
+      {
+        label: '容纳检查',
+        value: Math.min(pd.clearance.left, pd.clearance.right, pd.clearance.front, pd.clearance.back, pd.clearance.top, pd.clearance.bottom) >= 0 ? '在仓内' : '越界',
+        ok: Math.min(pd.clearance.left, pd.clearance.right, pd.clearance.front, pd.clearance.back, pd.clearance.top, pd.clearance.bottom) >= 0,
+      },
+      { label: '串并一致性', value: der.elecWarn ? '与各包不一致' : '一致', ok: !der.elecWarn },
+      { label: '电芯极柱号', value: `+${pd.stats.plusNo} / −${pd.stats.minusNo}`, ok: true },
+      { label: '焊点数', value: `${pd.stats.contacts} 处`, ok: true },
+      { label: '跨接数', value: `${pd.stats.transitions} 处`, ok: true },
+      { label: '自检问题', value: der.problems.length === 0 ? '无' : `${der.problems.length} 项`, ok: der.problems.length === 0 },
+    ];
+    const html = buildReport({
+      project: doc.name || '未命名项目',
+      packName: pd.pack.name || '电池包 A',
+      savedAt: new Date().toLocaleString('zh-CN', { hour12: false }),
+      elec: {
+        cellCount: pd.elec.cellCount,
+        series: pd.elec.series,
+        parallel: pd.elec.parallel,
+        voltage: pd.elec.voltage,
+        capacityAh: pd.elec.capacityAh,
+        energyKwh: pd.elec.energyKwh,
+        weightKg: pd.elec.weightKg,
+      },
+      size: [der.size.x, der.size.y, der.size.z],
+      enc: {
+        w: doc.enclosure.w,
+        h: doc.enclosure.h,
+        d: doc.enclosure.d,
+        wall: doc.enclosure.wall,
+        shell: doc.enclosure.shell.enabled,
+        bendR: doc.enclosure.bend.r,
+        k: doc.enclosure.bend.k,
+      },
+      bms: {
+        enabled: pd.pack.bms.enabled,
+        thickness: pd.pack.bms.thickness,
+        rotate: pd.pack.bms.rotate,
+        insulator: pd.pack.bms.insulator.enabled,
+        standoff: pd.pack.bms.standoff.enabled,
+      },
+      clearance: pd.clearance,
+      collisions: der.collisions.length,
+      bars: { count: pd.bars.length, totalLength: pd.barLength, width: pd.pack.barW },
+      cables: { count: pd.cables.length, length: Math.round(pd.cables.reduce((s, c) => s + c.length, 0)) },
+      balance: { wires: pd.balance.wires, length: Math.round(pd.balance.length) },
+      checks,
+      bom: der.bom,
+      shot: vpRef.current?.capture(),
+    });
+    download(`${doc.name || 'pack'}-工程报告.html`, html, 'text/html');
+    say('工程报告已导出：浏览器打开 → 打印 → 另存为 PDF');
+  };
+
+  const onExport = (kind: 'json' | 'dxf' | 'bom' | 'stl' | 'glb' | 'parts' | 'report'): void => {
     if (kind === 'json') onSave();
     else if (kind === 'dxf') onExportDxf();
     else if (kind === 'bom') onExportBom();
     else if (kind === 'parts') onExportParts();
+    else if (kind === 'report') onExportReport();
   };
 
   const onSave = (): void => {
@@ -865,6 +931,7 @@ export function App(): React.ReactElement {
           onImmersive={() => setImmersive(true)}
           onShot={onShot}
           onExportParts={onExportParts}
+          onExportReport={onExportReport}
           onClose={compact && showPanel ? () => setShowPanel(false) : undefined}
           onPreview={() => setPreview(true)}
           onExportDxf={onExportDxf}

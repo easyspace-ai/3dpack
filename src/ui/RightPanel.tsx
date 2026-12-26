@@ -55,6 +55,8 @@ export function RightPanel(props: {
   onShot: () => void;
   /** 分件 ZIP：每件一个 STL + 展开图 + BOM + 工程 */
   onExportParts?: () => void;
+  /** 工程报告：A4 单页，打印即 PDF */
+  onExportReport?: () => void;
   /** 紧凑态下由面板自己提供关闭入口 */
   onClose?: () => void;
 }): React.ReactElement {
@@ -841,6 +843,9 @@ export function RightPanel(props: {
           }}>导出 BOM</Button>
           {props.onExportParts ? (
             <Button kind="ghost" onClick={() => props.onExportParts?.()}>分件 ZIP</Button>
+          ) : null}
+          {props.onExportReport ? (
+            <Button kind="ghost" onClick={() => props.onExportReport?.()}>工程报告</Button>
           ) : null}
           <Button kind="ghost" onClick={() => props.onShot()}>截图当前视图</Button>
         </div>
