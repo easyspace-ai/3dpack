@@ -1288,3 +1288,36 @@ input[type='range']:focus-visible { outline: none; }
 .insp-fix:hover { background: rgba(74, 158, 255, 0.24); }
 .insp-empty { padding: 24px 8px; text-align: center; color: var(--t3); font-size: 12px; }
 .insp-foot { font-size: 11px; color: var(--t3); line-height: 1.5; max-width: 60%; }
+
+/* —— 命令面板（v3.1） —— */
+.cmd-mask { align-items: flex-start; padding-top: 12vh; }
+.cmd-box {
+  width: min(620px, calc(100vw - 32px)); border-radius: 12px; overflow: hidden;
+  background: var(--panel, #161d25); border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+}
+.cmd-in {
+  width: 100%; box-sizing: border-box; border: 0; outline: none;
+  padding: 14px 16px; font-size: 14px; color: var(--t1); background: transparent;
+  border-bottom: 1px solid var(--line);
+}
+.cmd-in::placeholder { color: var(--t3); }
+.cmd-list { max-height: min(52vh, 420px); overflow: auto; padding: 6px; }
+.cmd-row {
+  width: 100%; display: flex; align-items: center; gap: 10px; cursor: pointer;
+  padding: 8px 10px; border-radius: 8px; border: 0; background: transparent;
+  font: inherit; text-align: left; color: var(--t2);
+}
+.cmd-row.on { background: rgba(74, 158, 255, 0.16); color: var(--t1); }
+.cmd-g {
+  flex: none; font-size: 10px; padding: 1px 6px; border-radius: 4px;
+  color: var(--t3); border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03);
+}
+.cmd-row.on .cmd-g { color: #9fd0ff; border-color: rgba(74, 158, 255, 0.4); }
+.cmd-t { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-k { flex: none; font-size: 10.5px; color: var(--t3); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.cmd-empty { padding: 22px 10px; text-align: center; color: var(--t3); font-size: 12px; }
+.cmd-foot {
+  display: flex; align-items: center; gap: 12px; padding: 7px 12px;
+  border-top: 1px solid var(--line); font-size: 10.5px; color: var(--t3);
+}

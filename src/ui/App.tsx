@@ -15,6 +15,8 @@ import { flatsToDxf } from '../io/dxf';
 import { buildReport } from '../io/report';
 import { ProjectsDialog } from './ProjectsDialog';
 import { InspectDialog } from './InspectDialog';
+import { CommandPalette } from './CommandPalette';
+import type { Cmd } from './commands';
 import { buildInspection } from '../domain/inspect';
 import { download, downloadBlob, fromProject, toProject } from '../io/project';
 import { makeZip } from '../io/zip';
@@ -24,7 +26,7 @@ import { pathLength } from '../geo/bar';
 import { buildDeliveryKit } from '../io/deliveryKit';
 import { geomToStl } from '../domain/holder';
 
-const SHORTCUTS = '拖箭头阵列 · 拖角点拉伸 · 滚轮缩放 · 右键平移 · Del 删除 · Ctrl+Z 撤销 · W 接线';
+const SHORTCUTS = 'Ctrl+K 搜动作 · 拖箭头阵列 · 拖角点拉伸 · 滚轮缩放 · 右键平移 · Del 删除 · Ctrl+Z 撤销 · W 接线';
 
 const DOC_KEY = 'packforge.doc.v3';
 
@@ -66,6 +68,7 @@ export function App(): React.ReactElement {
   const dragType = React.useRef<string | null>(null);
   const lastHint = React.useRef('');
   const [keysOpen, setKeysOpen] = React.useState(false);
+  const [cmdOpen, setCmdOpen] = React.useState(false);
   /** 体检：错误 + 提醒的条数（严重项都算待处理） */
   const insp = React.useMemo(() => buildInspection(der, doc), [der, doc]);
   const inspBad = insp.filter((i) => i.level !== 'ok').length;
@@ -278,6 +281,11 @@ export function App(): React.ReactElement {
       const el = ev.target as HTMLElement | null;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
       const mod = ev.ctrlKey || ev.metaKey;
+      if (mod && ev.key.toLowerCase() === 'k') {
+        ev.preventDefault();
+        setCmdOpen((v) => !v);
+        return;
+      }
       if (mod && ev.key.toLowerCase() === 'z') {
         ev.preventDefault();
         if (ev.shiftKey) redo();
@@ -658,6 +666,46 @@ export function App(): React.ReactElement {
     const hm = t ? `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}` : '';
     return hm ? `已保存 ${hm}` : '未保存';
   };
+  /** 命令面板动作（Ctrl/⌘+K）：把高频入口收成一张可搜的清单 */
+  const cmds = React.useMemo<Cmd[]>(() => {
+    const go = (k: 'iso' | 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom'): void => {
+      viewRef.current = (['iso', 'front', 'top', 'bottom', 'right'].includes(k) ? k : 'iso') as typeof viewRef.current;
+      vpRef.current?.setView(k);
+      setViewTick((t) => t + 1);
+    };
+    const st = useStore.getState;
+    return [
+      { id: 'v-iso', group: '视图', title: '等轴视图', kw: 'iso 3d', run: () => go('iso') },
+      { id: 'v-front', group: '视图', title: '前视图', run: () => go('front') },
+      { id: 'v-back', group: '视图', title: '后视图', run: () => go('back') },
+      { id: 'v-left', group: '视图', title: '左视图', run: () => go('left') },
+      { id: 'v-right', group: '视图', title: '右视图', run: () => go('right') },
+      { id: 'v-top', group: '视图', title: '顶视图', run: () => go('top') },
+      { id: 'v-bottom', group: '视图', title: '底视图（看箱底）', run: () => go('bottom') },
+      { id: 'v-fit', group: '视图', title: '缩放到适合', keys: 'F', run: () => vpRef.current?.fitView() },
+      { id: 'v-num', group: '视图', title: '显示 / 隐藏电芯编号', run: () => { const v = st().doc.view; st().setView({ showNumbers: !v.showNumbers }); } },
+      { id: 'v-bars', group: '视图', title: '显示 / 隐藏汇流排', run: () => { const v = st().doc.view; st().setView({ showBars: !v.showBars }); } },
+      { id: 'v-imm', group: '视图', title: '沉浸模式（只留画布）', run: () => setImmersive((v) => !v) },
+      { id: 'm-wire', group: '接线', title: '接线模式（手画汇流排）', keys: 'W', run: () => { const m = st().mode; st().setMode(m === 'wire' ? 'select' : 'wire'); } },
+      { id: 'm-measure', group: '接线', title: '测量尺（点两颗电芯看中心距）', keys: 'M', run: () => { const m = st().mode; st().setMode(m === 'measure' ? 'select' : 'measure'); } },
+      { id: 'm-restore', group: '接线', title: '恢复自动汇流排（按串并重算）', run: () => st().restoreBars() },
+      { id: 'e-autofit', group: '编辑', title: '箱体贴合电芯包', kw: '收缩 收紧', run: () => st().autoFit() },
+      { id: 'e-balance', group: '编辑', title: '开启电压采样线（均衡线）', run: () => st().setBalance({ enabled: true }) },
+      { id: 'e-undo', group: '编辑', title: '撤销', keys: 'Ctrl+Z', run: undo },
+      { id: 'e-redo', group: '编辑', title: '重做', keys: 'Ctrl+Shift+Z', run: redo },
+      { id: 'e-del', group: '编辑', title: '删除选中电芯', keys: 'Del', run: deleteSelected },
+      { id: 'e-flip', group: '编辑', title: '翻转选中电芯极性', run: () => useStore.getState().flipSelected() },
+      { id: 'e-rot', group: '编辑', title: '旋转选中电芯 90°', run: () => useStore.getState().rotateSelected() },
+      { id: 'f-import', group: '文件', title: '导入（STEP / STL / GLB / 工程 JSON）', run: () => setImportOpen(true) },
+      { id: 'f-export', group: '文件', title: '导出（面板）', run: () => setExportOpen(true) },
+      { id: 'f-kit', group: '文件', title: '出车间包（报告+图纸+STL+BOM）', kw: 'zip 发货 车间', run: onExportKit },
+      { id: 'f-report', group: '文件', title: '工程报告（A4，打印即 PDF）', run: onExportReport },
+      { id: 'f-json', group: '文件', title: '保存工程 .json 到本地', run: onSave },
+      { id: 'f-proj', group: '文件', title: '工程库（本机多方案）', kw: '存档 切换 我的工程', run: () => setProjOpen(true) },
+      { id: 'c-insp', group: '检查', title: '体检（全部检查项）', kw: '自检 干涉 余量 压降', run: () => setInspOpen(true) },
+    ];
+  }, [undo, redo, deleteSelected, onExportKit, onExportReport, onSave]);
+
   const viewBtns = [
     { k: 'iso', label: '等轴' },
     { k: 'front', label: '前' },
@@ -1093,6 +1141,8 @@ export function App(): React.ReactElement {
               <div className="kb-row"><span>复制 / 删除</span><i>Ctrl+D · Del</i></div>
               <div className="kb-row"><span>适配视图</span><i>F</i></div>
               <div className="kb-row"><span>接线模式</span><i>W</i></div>
+              <div className="kb-row"><span>测量尺</span><i>M</i></div>
+              <div className="kb-row"><span>命令面板（搜动作）</span><i>Ctrl / ⌘ + K</i></div>
             </div>
           ) : null}
         </div>
@@ -1138,6 +1188,8 @@ export function App(): React.ReactElement {
         <span className="st-sep" />
         <span><b>{der.elec.energyKwh}</b> kWh</span>
       </footer>
+
+      {cmdOpen ? <CommandPalette cmds={cmds} onClose={() => setCmdOpen(false)} /> : null}
 
       {inspOpen ? (
         <InspectDialog doc={doc} der={der} onClose={() => setInspOpen(false)} onToast={say} />

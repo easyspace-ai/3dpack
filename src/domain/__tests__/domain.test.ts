@@ -27,6 +27,7 @@ import { bestGrid } from '../layoutFit';
 import { uniqueName } from '../../io/projectStore';
 import { kitEntries, kitReadme, safeName, type KitInput } from '../../io/deliveryKit';
 import { buildInspection, inspectSummary } from '../inspect';
+import { matchCommands, moveIndex, type Cmd } from '../../ui/commands';
 
 function first(doc: ReturnType<typeof createDoc>) {
   const pack = activePack(doc);
@@ -1277,5 +1278,42 @@ describe('体检中心', () => {
     const sum = inspectSummary(items);
     expect(sum.items).toHaveLength(items.length);
     expect(sum.errors + sum.warns + sum.oks).toBe(items.length);
+  });
+});
+
+describe('命令面板', () => {
+  const cmds: Cmd[] = [
+    { id: 'a', group: '编辑', title: '箱体贴合电芯包', kw: '收紧 收缩', run: () => {} },
+    { id: 'b', group: '文件', title: '出车间包（报告+图纸+STL+BOM）', kw: 'zip 车间', run: () => {} },
+    { id: 'c', group: '视图', title: '底视图（看箱底）', run: () => {} },
+    { id: 'd', group: '检查', title: '体检（全部检查项）', kw: '干涉 压降', run: () => {} },
+  ];
+
+  it('全部动作 / 空查询返回原顺序', () => {
+    expect(matchCommands(cmds, '').map((c) => c.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(matchCommands(cmds, '   ')).toHaveLength(4);
+  });
+
+  it('标题命中', () => {
+    expect(matchCommands(cmds, '贴合').map((c) => c.id)).toEqual(['a']);
+    expect(matchCommands(cmds, '车间包').map((c) => c.id)).toEqual(['b']);
+  });
+
+  it('关键词与分组也能命中', () => {
+    expect(matchCommands(cmds, 'zip').map((c) => c.id)).toEqual(['b']);
+    expect(matchCommands(cmds, '视图').map((c) => c.id)).toEqual(['c']);
+    expect(matchCommands(cmds, '干涉').map((c) => c.id)).toEqual(['d']);
+  });
+
+  it('多个词是与关系', () => {
+    expect(matchCommands(cmds, '文件 报告').map((c) => c.id)).toEqual(['b']);
+    expect(matchCommands(cmds, '文件 体检')).toEqual([]);
+  });
+
+  it('选择索引循环', () => {
+    expect(moveIndex(0, 1, 3)).toBe(1);
+    expect(moveIndex(2, 1, 3)).toBe(0);
+    expect(moveIndex(0, -1, 3)).toBe(2);
+    expect(moveIndex(5, 1, 0)).toBe(0);
   });
 });
