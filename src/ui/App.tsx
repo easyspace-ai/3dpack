@@ -28,6 +28,8 @@ export function App(): React.ReactElement {
   const fileRef = React.useRef<HTMLInputElement | null>(null);
   const refFileRef = React.useRef<HTMLInputElement | null>(null);
   const [refInfo, setRefInfo] = React.useState<{ name: string; scale: number; size: [number, number, number] } | null>(null);
+  const [refPop, setRefPop] = React.useState(false);
+  const [refViz, setRefViz] = React.useState<{ mode: 'shade' | 'wire' | 'hidden'; rot: number }>({ mode: 'shade', rot: 0 });
   const doc = useStore((s) => s.doc);
   const der = useDerived();
   const selection = useStore((s) => s.selected);
@@ -408,6 +410,8 @@ export function App(): React.ReactElement {
         return;
       }
       setRefInfo({ name: r.name, scale: 1, size: r.size });
+      setRefViz({ mode: 'shade', rot: 0 });
+      setRefPop(false);
       persistRef(r.name, 1);
       const [sx, sy, sz] = r.size;
       say(`参考件已载入：${r.name}　${Math.round(sx)}×${Math.round(sy)}×${Math.round(sz)} mm`);
@@ -596,15 +600,74 @@ export function App(): React.ReactElement {
                 onChange={(e) => {
                   const k = Number(e.target.value) || 1;
                   setRefInfo({ ...refInfo, scale: k });
-                  vpRef.current?.setReferenceScale(k);
+                  vpRef.current?.setReferenceViz({ scale: k });
                 }}
               />
               <i>×</i>
               <button
                 type="button"
+                className={`ref-align${refPop ? ' on' : ''}`}
+                title="参考件对位：显示模式 / 旋转 / 按箱体尺寸对齐"
+                onClick={() => setRefPop((v) => !v)}
+              >对位</button>
+              <button
+                type="button"
                 title="移除参考件"
-                onClick={() => { vpRef.current?.clearReference(); setRefInfo(null); void clearRef().catch(() => undefined); }}
+                onClick={() => { vpRef.current?.clearReference(); setRefInfo(null); setRefPop(false); void clearRef().catch(() => undefined); }}
               ><span className="ref-rm-lbl">移除</span><span className="ref-rm-ico">✕</span></button>
+              {refPop ? (
+                <div className="ref-pop">
+                  <div className="rp-row">
+                    <span className="rp-k">显示</span>
+                    <div className="seg">
+                      {([['shade', '实体'], ['wire', '线框'], ['hidden', '隐藏']] as const).map(([m, l]) => (
+                        <button
+                          type="button"
+                          key={m}
+                          className={refViz.mode === m ? 'on' : ''}
+                          onClick={() => { setRefViz({ ...refViz, mode: m }); vpRef.current?.setReferenceViz({ mode: m }); }}
+                        >{l}</button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="rp-row">
+                    <span className="rp-k">旋转</span>
+                    <div className="seg">
+                      {[0, 90, 180, 270].map((r) => (
+                        <button
+                          type="button"
+                          key={r}
+                          className={refViz.rot === r ? 'on' : ''}
+                          onClick={() => { setRefViz({ ...refViz, rot: r }); vpRef.current?.setReferenceViz({ rot: r }); }}
+                        >{r}°</button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="rp-row">
+                    <span className="rp-k">对齐</span>
+                    <div className="rp-al">
+                      {([['宽', 0, der.size.x], ['高', 1, der.size.y], ['深', 2, der.size.z]] as const).map(([l, ax, tgt]) => (
+                        <button
+                          type="button"
+                          key={l}
+                          title={`参考件${l}对齐到 ${tgt.toFixed(0)}mm`}
+                          onClick={() => {
+                            if (!vpRef.current || !refInfo) return;
+                            const k = vpRef.current.alignReference(ax, tgt);
+                            setRefInfo({ ...refInfo, scale: Math.round(k * 1000) / 1000 });
+                          }}
+                        >按{l} {tgt.toFixed(0)}</button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="rp-note">
+                    原始 {refInfo.size[0].toFixed(0)}×{refInfo.size[1].toFixed(0)}×{refInfo.size[2].toFixed(0)} mm
+                    {vpRef.current?.getReferenceSize()
+                      ? ` · 当前 ${(vpRef.current.getReferenceSize() as number[]).map((v) => v.toFixed(0)).join('×')} mm`
+                      : ''}
+                  </div>
+                </div>
+              ) : null}
             </span>
           ) : null}
           <button type="button" className="tb more-btn" title="更多" onClick={() => setMore((v) => !v)}>⋯</button>

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { alignScale, rotatedSize } from '../domain/refAlign';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -86,6 +87,19 @@ export class Viewport {
   private overlay = new THREE.Scene();
   private refGroup = new THREE.Group();
   private refBase = new THREE.Group();
+  /** 参考件对位状态（显示模式 / Y 轴旋转 / 等比缩放 / 原始尺寸） */
+  private refViz = { mode: 'shade' as 'shade' | 'wire' | 'hidden', rot: 0, scale: 1 };
+  private refSize: [number, number, number] | null = null;
+  private refMatShade: THREE.Material | null = null;
+  /** 线框模式做成"X 光"：穿透显示，用来核对内部排布是否对得上参考件 */
+  private refMatWire = new THREE.MeshBasicMaterial({
+    color: 0x6fb0ff,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.11,
+    depthTest: false,
+    depthWrite: false,
+  });
   private gizmo = new THREE.Group();
   private wireMark = new THREE.Group();
   private sets = new Map<string, CellSet>();
@@ -1608,9 +1622,45 @@ export class Viewport {
     box.getCenter(center);
     obj.position.set(-center.x, -box.min.y, -center.z);
     this.refBase.add(obj);
+    this.refMatShade = ghost;
+    this.refSize = [size.x, size.y, size.z];
+    this.refViz = { mode: 'shade', rot: 0, scale: 1 };
     this.refBase.scale.setScalar(1);
+    this.refBase.rotation.set(0, 0, 0);
     this.refBase.position.set(0, 0, 0);
+    this.refBase.visible = true;
     return { name, size: [Math.round(size.x * 10) / 10, Math.round(size.y * 10) / 10, Math.round(size.z * 10) / 10] };
+  }
+
+  /** 参考件对位：显示模式 / 90° 步进旋转 / 等比缩放 */
+  setReferenceViz(p: Partial<{ mode: 'shade' | 'wire' | 'hidden'; rot: number; scale: number }>): void {
+    if (p.mode) this.refViz.mode = p.mode;
+    if (typeof p.rot === 'number') this.refViz.rot = ((Math.round(p.rot / 90) * 90) % 360 + 360) % 360;
+    if (typeof p.scale === 'number') this.refViz.scale = Math.max(0.001, p.scale);
+    const mat = this.refViz.mode === 'wire' ? this.refMatWire : this.refMatShade;
+    if (mat) {
+      this.refBase.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) m.material = mat;
+      });
+    }
+    this.refBase.rotation.y = (this.refViz.rot * Math.PI) / 180;
+    this.refBase.scale.setScalar(this.refViz.scale);
+    this.refBase.visible = this.refViz.mode !== 'hidden';
+  }
+
+  /** 参考件旋转后的当前尺寸（mm），无参考件返回 null */
+  getReferenceSize(): [number, number, number] | null {
+    if (!this.refSize) return null;
+    return rotatedSize(this.refSize, this.refViz.rot, this.refViz.scale);
+  }
+
+  /** 按目标外廓尺寸把参考件等比对齐（轴：0=X 宽 1=Y 高 2=Z 深） */
+  alignReference(axis: 0 | 1 | 2, target: number): number {
+    const cur = this.getReferenceSize();
+    if (!cur) return this.refViz.scale;
+    this.setReferenceViz({ scale: this.refViz.scale * alignScale(cur, axis, target) });
+    return this.refViz.scale;
   }
 
   /** 把参考件烘成 GLB（世界矩阵烘进几何、位置归零），供 IndexedDB 持久化 */
@@ -1759,11 +1809,13 @@ export class Viewport {
   }
 
   setReferenceScale(k: number): void {
-    this.refBase.scale.setScalar(Math.max(0.001, k));
+    this.setReferenceViz({ scale: Math.max(0.001, k) });
   }
 
   clearReference(): void {
     this.refBase.scale.setScalar(1);
+    this.refBase.rotation.set(0, 0, 0);
+    this.refSize = null;
     for (const c of [...this.refBase.children]) {
       this.refBase.remove(c);
       c.traverse((o) => {

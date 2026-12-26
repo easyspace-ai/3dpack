@@ -21,6 +21,7 @@ import { barsPrintSheet } from '../../io/printSheet';
 import { flatToDxf, flatsToDxf } from '../../io/dxf';
 import { fromProject, toProject } from '../../io/project';
 import { cellSig } from '../../geo/cellMesh';
+import { alignScale, rotatedSize } from '../refAlign';
 
 function first(doc: ReturnType<typeof createDoc>) {
   const pack = activePack(doc);
@@ -1038,5 +1039,27 @@ describe('汇流排 1:1 打印纸样', () => {
     expect(pages.length).toBe(8);
     // 第二列那页应左移 200mm
     expect(html).toContain('left:-200.00mm');
+  });
+});
+
+
+describe('参考件对位（v2.3）', () => {
+  it('旋转 90°/270° 交换 X 与 Z 尺寸，180° 不变', () => {
+    expect(rotatedSize([641, 280, 155], 0)).toEqual([641, 280, 155]);
+    expect(rotatedSize([641, 280, 155], 90)).toEqual([155, 280, 641]);
+    expect(rotatedSize([641, 280, 155], 180)).toEqual([641, 280, 155]);
+    expect(rotatedSize([641, 280, 155], 270)).toEqual([155, 280, 641]);
+    // 负角度与超过 360 也要归一
+    expect(rotatedSize([641, 280, 155], -90)).toEqual([155, 280, 641]);
+    expect(rotatedSize([641, 280, 155], 450)).toEqual([155, 280, 641]);
+  });
+  it('按轴对齐得到缩放系数：641mm 缩到 340 宽 → 0.5304', () => {
+    expect(alignScale([641, 280, 155], 0, 340)).toBeCloseTo(0.5304, 3);
+    // 按高 232 对齐 280 → 0.8286
+    expect(alignScale([641, 280, 155], 1, 232)).toBeCloseTo(0.8286, 3);
+  });
+  it('零尺寸或零目标时保持原缩放（不除零）', () => {
+    expect(alignScale([0, 280, 155], 0, 340)).toBe(1);
+    expect(alignScale([641, 280, 155], 2, 0)).toBe(1);
   });
 });

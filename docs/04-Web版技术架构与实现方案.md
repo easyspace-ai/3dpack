@@ -1679,3 +1679,35 @@ stl/箱体外壳.stl             344×236×584  288 三角
 默认工程 13 条汇流排、图纸 466×1068mm → **4 页（2 行 × 2 列）**，每页 `width="466mm" height="1068mm"` 原值摆放，第二列页面偏移 `left:-200.00mm`。
 - `vitest` +2：单页 1:1（SVG 宽高就是原值、含校验尺与件号表）；大图 8 页（4 行 × 2 列）且 `left:-200.00mm`。
 - 截图 `docs/shots/ui-v22-print-sheet.png`（headless 打开纸样 HTML 的第一页）、`ui-v22-print-btn.png`（面板入口）。
+
+## 38. v2.3：参考件对位（真实 STEP 进得来、对得上）
+
+### 38.1 起因：真实项目一试就露馅
+拿用户给的 **钜恒超容 32S 模组套料.step**（11.9MB）走一遍导入：解析成功、尺寸 `641×280×155 mm`，但参考件半透明灰模**大于**当前设计包（295×207×528），一眼看过去把电芯和外壳全埋在里头。原来顶栏 chip 只给了「缩放倍数」和「移除」，要对上只能靠心算倍数 —— 车间不会这么用。
+
+### 38.2 显示模式三档
+`Viewport.refViz.mode`：
+- **实体**（`shade`）：原来的半透明灰模，`opacity 0.32 / depthWrite false / DoubleSide`，正常遮挡关系，用来看"我们做的东西在真件里的位置"。
+- **线框**（`wire`）：改成 **X 光**——`wireframe + depthTest false + opacity 0.11`，穿透显示。参考件是 11.9MB 的高面数模，三角网很密，所以不透明度压到 0.11，既能看轮廓又不糊住电芯编号。
+- **隐藏**（`hidden`）：`refBase.visible = false`，chip 状态与缩放置保留，随时切回来。
+
+### 38.3 旋转与按尺寸对齐
+- 旋转按 90° 步进（0/90/180/270），只动 `refBase.rotation.y`；90°/270° 时 X/Z 尺寸互换。
+- 对齐三个按钮直接用当前**设计包外廓**当目标：`按宽 der.size.x` / `按高 der.size.y` / `按深 der.size.z`，一次点击把参考件等比缩到该轴同尺寸，缩放倍数回写到 chip 的数字框，可继续微调。
+- 计算抽成纯函数 `src/domain/refAlign.ts`：
+  - `rotatedSize(size, rot, scale)` — 归一化角度（含负数、>360）后交换 X/Z；
+  - `alignScale(cur, axis, target)` — 当前尺寸 ≤0.01 或目标 ≤0 时返回 1，不除零。
+
+### 38.4 实测（真实文件）
+| 操作 | 结果 |
+| --- | --- |
+| 导入 11.9MB STEP | 16.0s 完成，`641×280×155 mm`，自动 X/Z 居中 + 底面贴 y=0 |
+| 旋转 90° | 当前尺寸 `155×280×641 mm` |
+| 按高对齐（目标 207） | `115×207×474 mm`，缩放 0.74 |
+
+- `vitest` +3 → **76 passed**（旋转归一化 6 组、对齐系数、除零保护）。
+- 截图：`docs/shots/ui-v23-step-import.png`（刚导入，参考件把设计包埋住）、`ui-v23-ref-pop.png`（对位弹层）、`ui-v23-ref-xray.png`（线框 + 90° + 按高对齐后的 X 光态）。
+
+### 38.5 实现坑
+- `.top` 是 `overflow: hidden`，弹层挂在 chip 内部会被裁 → `.ref-pop` 用 `position: fixed`（right 12 / top 46），和 `.more-pop` 一套交互习惯。
+- `.ref-chip button:hover` 原规则会把所有按钮 hover 变红，弹层内按钮需单独覆盖（`.ref-pop button:hover` 才红，`.on` 状态保持蓝色）。
