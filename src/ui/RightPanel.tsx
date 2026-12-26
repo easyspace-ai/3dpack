@@ -42,6 +42,8 @@ export function RightPanel(props: {
   onToggleWire: () => void;
   onImmersive: () => void;
   onShot: () => void;
+  /** 紧凑态下由面板自己提供关闭入口 */
+  onClose?: () => void;
 }): React.ReactElement {
   const { der } = props;
   const doc = useStore((s) => s.doc);
@@ -91,6 +93,9 @@ export function RightPanel(props: {
             {t.label}
           </button>
         ))}
+        {props.onClose ? (
+          <button type="button" className="panel-x" title="收起面板" onClick={props.onClose}>×</button>
+        ) : null}
       </div>
       <TabCtx.Provider value={tab}>
       <div className="scroll">
@@ -543,6 +548,7 @@ export function RightPanel(props: {
         <Toggle label="箱体线框" checked={props.view.box} onChange={() => props.onToggleBox()} />
         <Toggle label="尺寸标注" checked={props.view.dims} onChange={() => props.onToggleDims()} />
         <Toggle label="接线模式" checked={props.view.wire} onChange={() => props.onToggleWire()} />
+        <Toggle label="电芯编号" checked={doc.view.showNumbers} onChange={(v) => st.setView({ showNumbers: v })} />
         <Slide
           label="剖切位置"
           value={doc.view.clip}

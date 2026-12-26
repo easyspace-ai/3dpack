@@ -12,7 +12,7 @@ export function NumPanel(props: {
 }): React.ReactElement {
   const view = useStore((s) => s.doc.view);
   const setView = useStore((s) => s.setView);
-  const [open, setOpen] = React.useState(true);
+  const [open, setOpen] = React.useState(false);
   const [no, setNo] = React.useState('');
 
   const goto = (): void => {

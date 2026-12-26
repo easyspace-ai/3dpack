@@ -578,9 +578,9 @@ export function App(): React.ReactElement {
           onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }}
           onDrop={onDrop}
         />
-        <button className="panel-tg" type="button" onClick={() => setShowPanel((v) => !v)}>
-          {showPanel ? '收起面板' : '展开面板'}
-        </button>
+        {showPanel && !compact ? null : (
+          <button className="panel-tg" type="button" onClick={() => setShowPanel((v) => !v)}>展开面板</button>
+        )}
         {der.elec.cellCount === 0 && !importOpen ? (
           <div className="cv-empty">
             <h4>这个包还没有电芯</h4>
@@ -653,6 +653,7 @@ export function App(): React.ReactElement {
           onToggleWire={() => useStore.getState().setMode(mode === 'wire' ? 'select' : 'wire')}
           onImmersive={() => setImmersive(true)}
           onShot={onShot}
+          onClose={compact && showPanel ? () => setShowPanel(false) : undefined}
           onPreview={() => setPreview(true)}
           onExportDxf={onExportDxf}
           onToast={say}
