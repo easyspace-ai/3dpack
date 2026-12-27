@@ -457,7 +457,7 @@ export class Viewport {
     this.cornerHandles.visible = on;
     this.cornerBox.visible = on;
     this.bmsHandles.visible = on;
-    this.wallHandles.visible = on && this.showWalls && !this.shellSolid;
+    this.wallHandles.visible = on && this.showAids && this.showWalls && !this.shellSolid;
   }
 
   /**

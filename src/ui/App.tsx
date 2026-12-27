@@ -499,6 +499,16 @@ export function App(): React.ReactElement {
     return () => window.clearTimeout(id);
   }, [doc, readOnly]);
 
+  // 右栏「箱体线框 / 尺寸标注」开关必须落到视口：
+  // 原来这两项只改 React 状态，3D 里雷打不动（点关了标注还在）。
+  // 顶栏「箱 / 注」按钮与面板共用同一份状态，两边都走这里同步。
+  React.useEffect(() => {
+    vpRef.current?.setDims(dims);
+  }, [dims]);
+  React.useEffect(() => {
+    vpRef.current?.setWallHandles(wallBox);
+  }, [wallBox]);
+
   // 快捷键
   React.useEffect(() => {
     const onKey = (ev: KeyboardEvent): void => {

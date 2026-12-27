@@ -2562,3 +2562,34 @@ v3.4 的分享链接已经把整个方案压进 URL（`#p=L1.…`），对方打
 | 再开回来 | 孔框重建为 1 |
 | 显示页 | 两个开关就位（编辑辅助 / 开孔框） |
 | `vitest` / `build` | 169 passed / `index-BD141eBp.js` |
+
+## 66. v4.9.2 两个「死开关」：右栏的箱体线框 / 尺寸标注终于连上视口了
+
+**现象**：用户在「显示」页把「编辑辅助」「开孔框」都关掉，3D 里仍留着编辑辅助类的东西；截图里「尺寸标注」开关是灰的，但画布上「内宽 W / 内高 H / 内深 D」三个金色牌还在。
+
+**根因**：右栏的两个开关是**死开关**——`onToggleDims` 只做了 `setDims(v => !v)`，`onToggleBox` 只做了 `setWallBox(...)`，两者都没有调用视口：
+
+```ts
+// 改前：面板自己翻转状态，3D 完全不知道
+onToggleDims={() => setDims((v) => !v)}
+onToggleBox={() => setWallBox((v) => !v)}
+```
+
+顶栏「箱 / 注」两个按钮走的是另一条路（直接 `vp.setDims(v)` / `vp.setWallHandles(v)`），所以**同一件事有两个入口，只有一个真的生效**，而且点过面板开关之后，顶栏按钮的高亮与画布状态就对不上了。
+
+**改法**
+
+- 把「状态 → 视口」收敛成一个来源：新增两个 effect，`dims` / `wallBox` 一变就同步 `vpRef.current.setDims()` / `setWallHandles()`；顶栏按钮与右栏开关都只改状态，谁也不会再分叉。
+- 顺带修 `applyEditAids()`：它每帧重设 `wallHandles.visible` 时没看 `showAids`，导致关掉「编辑辅助」后拖壁手柄下一帧又回来。现在条件是 `on && showAids && showWalls && !solid`。
+
+**验证**（`/tmp/fix-check.mjs`，全程点真实开关，不直接改 store）
+
+| 检查 | 结果 |
+|---|---|
+| 点「尺寸标注」 | `dimGroup.visible` true → false，画布三块金标消失 |
+| 点「编辑辅助」 | `overlay.visible=false`、`wallHandles.visible=false` |
+| 点「开孔框」 | `cutHandles.children.length` 1 → 0 |
+| 三样全关 + 正交前视 | 画布只剩箱体与电芯，无任何浮层 |
+| `vitest` / `build` | 169 passed / `index-D9wfBPy-.js` |
+
+> 备注：用户截图里那圈**红色方框**不是软件画的——它的圆角与截图工具（PixPin）的标注框一致，是本机标注，不在渲染里。
