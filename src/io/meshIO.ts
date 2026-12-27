@@ -48,9 +48,14 @@ function parseStep(buf: ArrayBuffer, onStage?: StageFn, deflection = stepDeflect
     activeWorkers.add(worker);
     const t0 = Date.now();
     let stage = 'loading';
+    // 只在阶段真的变了才回调：之前每 500ms 无条件回调一次，会连带整棵树每秒重渲染两遍，
+    // 和 WASM 抢 CPU，大文件上能白白多花几十秒
+    let lastStage = '';
     const timer = window.setInterval(() => {
+      if (stage === lastStage) return;
+      lastStage = stage;
       onStage?.(stage, Math.round((Date.now() - t0) / 100) / 10);
-    }, 500);
+    }, 400);
     worker.onmessage = (ev: MessageEvent<WorkerDone | { type: 'stage'; stage: string }>) => {
       if (ev.data.type === 'stage') {
         stage = (ev.data as { stage: string }).stage;
