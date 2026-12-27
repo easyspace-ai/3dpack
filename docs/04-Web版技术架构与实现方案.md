@@ -2593,3 +2593,40 @@ onToggleBox={() => setWallBox((v) => !v)}
 | `vitest` / `build` | 169 passed / `index-D9wfBPy-.js` |
 
 > 备注：用户截图里那圈**红色方框**不是软件画的——它的圆角与截图工具（PixPin）的标注框一致，是本机标注，不在渲染里。
+
+## 67. v4.9.3 刷新就复活：视图开关没被存档，首屏也没回读
+
+本地用 CDP 在 `127.0.0.1:5178` 上做完整回归时，发现 v4.9.1 的开关还有两个尾巴——**用户「明明关了、下次打开又是亮的」多半就来自这里**。
+
+**现象回放**（干净 localStorage 起跑）
+
+```
+关编辑辅助 store.showAids=false  vp.showAids=false  ✔
+关开孔框   store.showCuts=false  vp.showCutFrames=false ✔
+刷新       store.showAids=true   vp.showAids=true   ✘ 又亮回来了
+```
+
+**两个根因**
+
+1. **存档漏了 view**。自动保存 effect 的依赖是 `[doc, readOnly]`，而 `setView()` 是**原地改 `doc.view` 再 `rev+1`**，`doc` 引用不变 → effect 不重跑 → 600ms 防抖存盘从没被排上。于是 `showAids/showCuts/showNumbers` 这些开关状态根本没落盘，刷新读回的是旧档（默认全开）。
+2. **首屏/恢复不读回**。`new Viewport()` 内部默认辅助全开；初始化与「恢复上次编辑」两处只 `setDoc / setExplode`，没有把 `doc.view.showAids/showCuts` 同步给视口。所以即使存档正确，刷新后仍是「面板开关灰着、画布亮着」——同一句抱怨的另一种形态。
+
+**改法**
+
+- 自动保存依赖加 `docRev`：视图开关一动也会落盘。
+- 初始化与恢复两处，`setDoc` 之后紧跟 `syncViewFlags(doc)`（`setShowCutFrames` + `setShowAids`），让首屏与存档对齐。
+
+**本地回归（dev 5178，真实点击，逐步取证）**
+
+| 步骤 | store(aids,cuts) | 视口 flag | 面板开关 |
+|---|---|---|---|
+| 初始 | (T,T) | T / 1 | ON / ON |
+| 关编辑辅助 | (F,T) | F / 1 | off / ON |
+| 关开孔框 | (F,F) | F / 0 | off / off |
+| **刷新** | (F,F) | F / 0 | off / off |
+| 再全开 | (T,T) | T / 1 | ON / ON |
+| **刷新** | (T,T) | T / 1 | ON / ON |
+
+另测：改壁厚 → 撤销 → 剖切 → 沉浸上下，四项状态全程不漂移；顶栏「箱 / 注」与右栏开关双向一致（`box` 开时绿水手柄才出现）。`vitest` 169 passed，构建 `index-CHva1gab.js`。
+
+> 说明：`箱体线框 / 尺寸标注` 是**当前会话的显示偏好**，不进工程档；刷新后回到默认（线框关、标注开）。需要每次打开都记住的话，下一步可以把它们也搬进 `doc.view`。

@@ -64,6 +64,8 @@ export function App(): React.ReactElement {
   const [online, setOnline] = React.useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
   const [refViz, setRefViz] = React.useState<{ mode: 'shade' | 'wire' | 'hidden'; rot: number }>({ mode: 'shade', rot: 0 });
   const doc = useStore((s) => s.doc);
+  /** 视图类开关（showAids/showCuts/showNumbers…）只改 doc.view 不换 doc 引用，靠 rev 触发存档 */
+  const docRev = useStore((s) => s.rev);
   const der = useDerived();
   const selection = useStore((s) => s.selected);
   const hint = useStore((s) => s.hint);
@@ -406,7 +408,14 @@ export function App(): React.ReactElement {
     });
     vpRef.current = vp;
     const st = useStore.getState();
+    // 视口默认「辅助全开」，但工程里可能存着上次关掉的状态；
+    // 首屏必须按 doc 同步一次，否则刷新后就是「开关灰着、画布还亮着」
+    const syncViewFlags = (d: typeof st.doc): void => {
+      vp.setShowCutFrames(d.view.showCuts !== false);
+      vp.setShowAids(d.view.showAids !== false);
+    };
     vp.setDoc(st.doc, derive(st.doc));
+    syncViewFlags(st.doc);
     vp.setSelection(st.selected);
     window.setTimeout(() => vp.fitView(), 60);
     fitted.current = true;
@@ -421,6 +430,7 @@ export function App(): React.ReactElement {
         useStore.setState({ doc: loaded, rev: st.rev + 1 });
         // 恢复发生在 subscribe 之前，必须手动同步一次视口，否则画布会停在默认文档
         vp.setDoc(loaded, derive(loaded));
+        syncViewFlags(loaded);
         vp.setExplode(loaded.view.explode);
         window.setTimeout(() => vp.fitView(), 120);
         say('已恢复上次编辑');
@@ -497,7 +507,7 @@ export function App(): React.ReactElement {
       }
     }, 600);
     return () => window.clearTimeout(id);
-  }, [doc, readOnly]);
+  }, [doc, docRev, readOnly]);
 
   // 右栏「箱体线框 / 尺寸标注」开关必须落到视口：
   // 原来这两项只改 React 状态，3D 里雷打不动（点关了标注还在）。
