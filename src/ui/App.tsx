@@ -1048,6 +1048,8 @@ export function App(): React.ReactElement {
     const stop = (): void => {
       window.clearInterval(tick);
       refImportStop.current = null;
+      lastHint.current = '';
+      useStore.getState().setHint(''); // 别让「OCCT 正在生成三角网格…」一直挂在状态栏
       setBusy('');
       setBusyCancelable(false);
     };
