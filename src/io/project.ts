@@ -82,6 +82,8 @@ export function fromProject(text: string): Doc {
   doc.library = doc.library.map(normalizeType);
   if (!doc.packs || doc.packs.length === 0) throw new Error('项目文件里没有电池包');
   if (!doc.view) doc.view = { clip: 1, explode: 0, showNumbers: true, showBars: true, numScale: 1, numLift: 0 };
+  if (doc.view.showDims == null) doc.view.showDims = true;
+  if (doc.view.wallBox == null) doc.view.wallBox = false;
   if (doc.view.numScale == null) doc.view.numScale = 1;
   if (doc.view.numLift == null) doc.view.numLift = 0;
   if (!Array.isArray(doc.enclosure.parts)) doc.enclosure.parts = [];

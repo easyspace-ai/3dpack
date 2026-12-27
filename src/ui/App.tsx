@@ -49,8 +49,6 @@ const DOC_KEY = 'packforge.doc.v3';
 export function App(): React.ReactElement {
   const hostRef = React.useRef<HTMLDivElement | null>(null);
   const vpRef = React.useRef<Viewport | null>(null);
-  const [wallBox, setWallBox] = React.useState(false);
-  const [dims, setDims] = React.useState(true);
   const fileRef = React.useRef<HTMLInputElement | null>(null);
   const refFileRef = React.useRef<HTMLInputElement | null>(null);
   const [refInfo, setRefInfo] = React.useState<{ name: string; scale: number; size: [number, number, number] } | null>(null);
@@ -64,6 +62,9 @@ export function App(): React.ReactElement {
   const [online, setOnline] = React.useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
   const [refViz, setRefViz] = React.useState<{ mode: 'shade' | 'wire' | 'hidden'; rot: number }>({ mode: 'shade', rot: 0 });
   const doc = useStore((s) => s.doc);
+  // 箱体线框 / 尺寸标注属于显示偏好，跟工程一起存档（刷新后不再自己弹回来）
+  const wallBox = !!doc.view.wallBox;
+  const dims = doc.view.showDims !== false;
   /** 视图类开关（showAids/showCuts/showNumbers…）只改 doc.view 不换 doc 引用，靠 rev 触发存档 */
   const docRev = useStore((s) => s.rev);
   const der = useDerived();
@@ -1282,7 +1283,7 @@ export function App(): React.ReactElement {
             aria-label="箱体编辑"
             onClick={() => {
               const v = !wallBox;
-              setWallBox(v);
+              useStore.getState().setView({ wallBox: v });
               vpRef.current?.setWallHandles(v);
               setToast(v ? '箱体编辑：拖面中心绿色手柄改内腔尺寸' : '箱体编辑已关闭');
             }}
@@ -1294,7 +1295,7 @@ export function App(): React.ReactElement {
             aria-label="尺寸标注"
             onClick={() => {
               const v = !dims;
-              setDims(v);
+              useStore.getState().setView({ showDims: v });
               vpRef.current?.setDims(v);
             }}
           >注</button>
@@ -1742,8 +1743,8 @@ export function App(): React.ReactElement {
         <RightPanel
           der={der}
           view={{ box: wallBox, dims, wire: mode === 'wire' }}
-          onToggleBox={() => setWallBox((v) => !v)}
-          onToggleDims={() => setDims((v) => !v)}
+          onToggleBox={() => useStore.getState().setView({ wallBox: !wallBox })}
+          onToggleDims={() => useStore.getState().setView({ showDims: !dims })}
           onToggleWire={() => useStore.getState().setMode(mode === 'wire' ? 'select' : 'wire')}
           onImmersive={() => setImmersive(true)}
           onShot={onShot}

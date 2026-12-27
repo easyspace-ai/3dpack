@@ -952,7 +952,7 @@ export function RightPanel(props: {
         <Toggle label="电芯编号" checked={doc.view.showNumbers} onChange={(v) => st.setView({ showNumbers: v })} />
         <Toggle label="编辑辅助" checked={doc.view.showAids !== false} onChange={(v) => st.setView({ showAids: v })} />
         <Toggle label="开孔框" checked={doc.view.showCuts !== false} onChange={(v) => st.setView({ showCuts: v })} />
-        <p className="tip">蓝框 / 红框只是孔的定位框，关掉不影响真实开孔。</p>
+        <p className="tip">蓝框 / 红框只是孔的定位框，关掉不影响真实开孔；「箱体线框」的绿色拖拽手柄属于编辑辅助，编辑辅助关闭时只会亮外框。</p>
         <Slide
           label="剖切位置"
           value={doc.view.clip}
