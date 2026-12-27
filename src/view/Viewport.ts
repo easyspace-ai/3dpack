@@ -144,6 +144,10 @@ export class Viewport {
   private bmsHandles = new THREE.Group();
   /** 开孔 / 元器件的板面拖动手柄 */
   private cutHandles = new THREE.Group();
+  /** 开孔定位框是否显示（「显示」页可关；关掉不影响真实孔） */
+  private showCutFrames = true;
+  /** 编辑辅助总开关（箭头 / 手柄 / 孔框 / 走线标记） */
+  private showAids = true;
   private panelDrag: {
     kind: 'cut' | 'part';
     id: string;
@@ -418,6 +422,34 @@ export class Viewport {
    * 实测就是屏上的黄块和青点。近景一律让开，拉远自动回来；
    * 开孔框（cutHandles）不动，因为贴近看多半就是在调孔位。
    */
+  /** 编辑辅助总开关：关掉后画布只剩模型本身（箭头、手柄、孔框全部收起） */
+  setShowAids(on: boolean): void {
+    this.showAids = on;
+    this.overlay.visible = on && !this.shellSolid;
+    this.wallHandles.visible = on && this.showWalls && !this.shellSolid && !this.ro;
+  }
+
+  /** 开孔框开关：只影响叠加层里的蓝/红定位框 */
+  setShowCutFrames(on: boolean): void {
+    this.showCutFrames = on;
+    this.cutHandles.visible = on;
+    if (on) this.rebuildCutHandles();
+    else this.clearCutHandles();
+  }
+
+  private clearCutHandles(): void {
+    for (const child of [...this.cutHandles.children]) {
+      child.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+        else mat?.dispose();
+      });
+      this.cutHandles.remove(child);
+    }
+  }
+
   private applyEditAids(): void {
     const on = !this.dimNearHidden && !this.ro;
     this.gizmo.visible = on;
@@ -454,7 +486,7 @@ export class Viewport {
     this.mats.edge.opacity = solid ? 0.95 : 0.55;
     // 实体模式是「看外观」：编辑把手（阵列箭头、拖壁手柄、保护板手柄、开孔框、走线标记）
     // 全部收起。它们 depthTest 关着，会浮在钣金外面把外观挡成一团。
-    this.overlay.visible = !solid;
+    this.overlay.visible = !solid && this.showAids;
     this.selGroup.visible = !solid;
     this.issueGroup.visible = !solid;
     this.guideGroup.visible = !solid;
@@ -794,16 +826,8 @@ export class Viewport {
 
   /** 开孔手柄：壳体上每个手绘开孔一枚（蓝框 + 轻填充 + 中心点），拖它就在板面内移动孔位 */
   private rebuildCutHandles(): void {
-    for (const child of [...this.cutHandles.children]) {
-      child.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (m.geometry) m.geometry.dispose();
-        const mat = m.material as THREE.Material | THREE.Material[] | undefined;
-        if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
-        else mat?.dispose();
-      });
-      this.cutHandles.remove(child);
-    }
+    this.clearCutHandles();
+    if (!this.showCutFrames) return;
     const doc = this.doc;
     if (!doc) return;
     const enc = doc.enclosure;

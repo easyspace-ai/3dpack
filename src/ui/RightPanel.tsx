@@ -950,6 +950,9 @@ export function RightPanel(props: {
         <Toggle label="尺寸标注" checked={props.view.dims} onChange={() => props.onToggleDims()} />
         <Toggle label="接线模式" checked={props.view.wire} onChange={() => props.onToggleWire()} />
         <Toggle label="电芯编号" checked={doc.view.showNumbers} onChange={(v) => st.setView({ showNumbers: v })} />
+        <Toggle label="编辑辅助" checked={doc.view.showAids !== false} onChange={(v) => st.setView({ showAids: v })} />
+        <Toggle label="开孔框" checked={doc.view.showCuts !== false} onChange={(v) => st.setView({ showCuts: v })} />
+        <p className="tip">蓝框 / 红框只是孔的定位框，关掉不影响真实开孔。</p>
         <Slide
           label="剖切位置"
           value={doc.view.clip}

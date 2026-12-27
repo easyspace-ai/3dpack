@@ -448,6 +448,8 @@ export function App(): React.ReactElement {
       if (s.doc !== prev.doc) {
         v.setDoc(s.doc, derive(s.doc));
         v.setExplode(s.doc.view.explode);
+        v.setShowCutFrames(s.doc.view.showCuts !== false);
+        v.setShowAids(s.doc.view.showAids !== false);
         if (s.doc.packs.length !== prev.doc.packs.length) v.fitView();
       }
       if (s.selected !== prev.selected) v.setSelection(s.selected);
@@ -565,6 +567,11 @@ export function App(): React.ReactElement {
       if (ev.key === 'm' || ev.key === 'M') {
         const st = useStore.getState();
         st.setMode(st.mode === 'measure' ? 'select' : 'measure');
+      }
+      if (ev.key === 'h' || ev.key === 'H') {
+        // 编辑辅助（箭头 / 手柄 / 孔框）一键收放，看外观、截图时好用
+        const st = useStore.getState();
+        st.setView({ showAids: st.doc.view.showAids === false });
       }
     };
     window.addEventListener('keydown', onKey);
@@ -1111,6 +1118,8 @@ export function App(): React.ReactElement {
       { id: 'v-fit', group: '视图', title: '缩放到适合', keys: 'F', run: () => vpRef.current?.fitView() },
       { id: 'v-num', group: '视图', title: '显示 / 隐藏电芯编号', run: () => { const v = st().doc.view; st().setView({ showNumbers: !v.showNumbers }); } },
       { id: 'v-bars', group: '视图', title: '显示 / 隐藏汇流排', run: () => { const v = st().doc.view; st().setView({ showBars: !v.showBars }); } },
+      { id: 'v-cuts', group: '视图', title: '显示 / 隐藏开孔框', kw: '孔框 蓝框 圆圈 kong', run: () => { const v = st().doc.view; st().setView({ showCuts: v.showCuts === false }); } },
+      { id: 'v-aids', group: '视图', title: '显示 / 隐藏编辑辅助（箭头 / 手柄）', kw: '手柄 箭头 干净 shoubing', keys: 'H', run: () => { const v = st().doc.view; st().setView({ showAids: v.showAids === false }); } },
       { id: 'v-imm', group: '视图', title: '沉浸模式（只留画布）', run: () => setImmersive((v) => !v) },
       { id: 'm-wire', group: '接线', title: '接线模式（手画汇流排）', keys: 'W', run: () => { const m = st().mode; st().setMode(m === 'wire' ? 'select' : 'wire'); } },
       { id: 'm-measure', group: '接线', title: '测量尺（点两颗电芯看中心距）', keys: 'M', run: () => { const m = st().mode; st().setMode(m === 'measure' ? 'select' : 'measure'); } },

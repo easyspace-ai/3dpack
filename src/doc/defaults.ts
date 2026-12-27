@@ -173,7 +173,7 @@ export function createBlankDoc(): Doc {
     library,
     packs: [pack],
     activeId: pack.id,
-    view: { clip: 1, explode: 0, showNumbers: true, showBars: true, numScale: 1, numLift: 0 },
+    view: { clip: 1, explode: 0, showNumbers: true, showBars: true, showCuts: true, showAids: true, numScale: 1, numLift: 0 },
     elec: { loadA: 60, material: 'Ni', cellR: 15, jointR: 0.3, hCoef: 15, cellDT: 0 },
   };
 }
@@ -189,7 +189,7 @@ export function createDoc(): Doc {
     library,
     packs: [pack],
     activeId: pack.id,
-    view: { clip: 1, explode: 0, showNumbers: true, showBars: true, numScale: 1, numLift: 0 },
+    view: { clip: 1, explode: 0, showNumbers: true, showBars: true, showCuts: true, showAids: true, numScale: 1, numLift: 0 },
     elec: { loadA: 60, material: 'Ni', cellR: 15, jointR: 0.3, hCoef: 15, cellDT: 0 },
   };
 }

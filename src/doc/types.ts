@@ -204,6 +204,10 @@ export interface ViewState {
   explode: number; // 0..1，0 = 合箱
   showNumbers: boolean;
   showBars: boolean;
+  /** 壳体上的开孔定位框（蓝框 / 红框）。默认显示；关掉只影响叠加层，不影响真实孔 */
+  showCuts?: boolean;
+  /** 编辑辅助（阵列箭头 / 角点 / 拖壁与保护板手柄 / 走线标记 / 孔框）总开关，出图看外观时一键清爽 */
+  showAids?: boolean;
   /** 编号字号倍率（默认 1） */
   numScale?: number;
   /** 编号额外抬升（mm，默认 0；多层堆叠时看得更清） */

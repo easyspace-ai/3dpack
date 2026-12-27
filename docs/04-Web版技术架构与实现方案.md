@@ -2538,3 +2538,27 @@ v3.4 的分享链接已经把整个方案压进 URL（`#p=L1.…`），对方打
 | 串并行 | 按钮 `scrollWidth == clientWidth`，右侧不再压滚动条 |
 
 - 截图：`docs/shots/ui-v49-param.png`（参数页）、`ui-v49-ws.png`（工作站）、`ui-v49-cmd.png`（命令面板）。
+
+## 65. v4.9.1 叠加层终于能关了：编辑辅助 / 开孔框两个开关
+
+**现象**：用户截图问「3D 视图里这个东西是什么？好像关不掉了」。那些东西是**叠加层的编辑辅助**——阵列箭头（绿/青/红）、阵列四角的黄色小方块、保护板边上的小青块拖动手柄、以及壳体上的**开孔定位框**（圆孔一个蓝圈、方孔一个蓝框，`depthTest:false` 所以永远浮在最前面）。
+
+**根因**：`overlay` 只在「实体外观」模式下整体收起，透视外观下**没有任何开关**——`ViewState` 里只有 `clip / explode / showNumbers / showBars`，没有一项管这些框和手柄。想截一张干净图只能切实体外观，而实体外观又会把内部全遮住。
+
+**改法**
+
+- `ViewState` 新增两项（都可选，老工程缺省 = 显示，不做迁移）：`showAids`（编辑辅助总开关）、`showCuts`（只关孔框）。
+- `Viewport`：`setShowAids(on)` 控制 `overlay.visible`（箭头 / 角点 / 拖壁手柄 / 保护板手柄 / 走线标记 / 孔框一起）；`setShowCutFrames(on)` 真正清掉并跳过重建 `cutHandles`（不是只隐藏，省得留在场景里继续被拾取）；`rebuildCutHandles()` 抽出 `clearCutHandles()` 复用。
+- 入口三处：**显示页**两个开关（就地说明「蓝框/红框只是孔的定位框，关掉不影响真实开孔」）、**命令面板**两条动作、快捷键 **H** 一键收放编辑辅助。
+- 实体外观仍然强制收起全部辅助层（`overlay.visible = !solid && this.showAids`），两个条件都要满足。
+
+**验证**（`/tmp/aids-check.mjs`，CDP）
+
+| 检查 | 结果 |
+|---|---|
+| 默认 | `overlay.visible=true`、孔框 1 个、保护板手柄 1 个、角点 4 个 |
+| 关「编辑辅助」 | `overlay.visible=false`，画布只剩模型 |
+| 只关「开孔框」 | `overlay.visible=true` 但 `cutHandles.children.length=0` |
+| 再开回来 | 孔框重建为 1 |
+| 显示页 | 两个开关就位（编辑辅助 / 开孔框） |
+| `vitest` / `build` | 169 passed / `index-BD141eBp.js` |
