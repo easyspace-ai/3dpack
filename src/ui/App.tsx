@@ -119,6 +119,8 @@ export function App(): React.ReactElement {
   >(null);
   const [more, setMore] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
+  /** 空包引导卡：可关。关了就别再自己弹回来，让用户按自己的节奏去拖电芯 */
+  const [emptyCardOpen, setEmptyCardOpen] = React.useState(true);
   const [exportOpen, setExportOpen] = React.useState(false);
   const [quoteOpen, setQuoteOpen] = React.useState(false);
   const [fitOpen, setFitOpen] = React.useState(false);
@@ -1491,8 +1493,14 @@ export function App(): React.ReactElement {
             {compact ? (showPanel ? '收起面板' : '面板') : '展开面板'}
           </button>
         )}
-        {der.elec.cellCount === 0 && !importOpen ? (
-          <div className="cv-empty">
+        {der.elec.cellCount === 0 && !importOpen && emptyCardOpen ? (
+          <div className="cv-empty" role="dialog" aria-label="空包引导">
+            <button
+              type="button"
+              className="cv-x"
+              title="关掉，自己动手拖电芯（随时可从底部状态栏「＋ 快速开始」再打开）"
+              onClick={() => setEmptyCardOpen(false)}
+            >✕</button>
             <h4>这个包还没有电芯</h4>
             <p>先从画布左下角的型号条拖一颗进来，或者直接按行列铺一版，再拖箭头做阵列、拉伸箱体。</p>
             <div className="cv-steps">
@@ -1863,6 +1871,14 @@ export function App(): React.ReactElement {
           {hint || (readOnly ? '只读查看 · 拖动旋转 · 滚轮缩放 · 右键平移 · 导出照常可用' : SHORTCUTS)}
         </span>
         <span className="spacer" />
+        {der.elec.cellCount === 0 && !emptyCardOpen ? (
+          <button
+            type="button"
+            className="st-chip go"
+            title="重新打开空包引导（生成行列布局 / 导入 STEP / 示例工程）"
+            onClick={() => setEmptyCardOpen(true)}
+          >＋ 快速开始</button>
+        ) : null}
         {selection.length > 0 ? <span className="st-chip on">已选 {selection.length}</span> : null}
         {online ? null : <span className="st-chip off" title="已离线：页面与工程都在本机，照常编辑和导出">离线可用</span>}
         <button
