@@ -58,6 +58,12 @@ export function createMaterials(): Mats {
       transparent: true,
       opacity: 0.5,
       side: THREE.DoubleSide,
+      // 环氧板底面和电芯底面共面（电芯就落在板上）。不写深度 + 深度偏移，
+      // 让板稳定地压在共面处前面：否则看底部时谁赢谁输每帧都在变，整片板狂闪。
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     }),
     cover: new THREE.MeshStandardMaterial({
       color: C.cover,

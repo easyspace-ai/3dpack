@@ -234,7 +234,7 @@ export class Viewport {
     this.scene.background = new THREE.Color(C.bg);
     this.scene.fog = new THREE.Fog(C.bg, 2600, 6200);
 
-    this.camera = new THREE.PerspectiveCamera(38, container.clientWidth / Math.max(1, container.clientHeight), 0.5, 30000);
+    this.camera = new THREE.PerspectiveCamera(38, container.clientWidth / Math.max(1, container.clientHeight), 2, 20000);
     this.camera.position.set(520, 460, 700);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -1094,6 +1094,8 @@ export class Viewport {
         const w = bb.max[0] - bb.min[0] + 8;
         const d = bb.max[2] - bb.min[2] + 8;
         const geo = new THREE.BoxGeometry(w, pd.pack.epoxy.t, d);
+        // 板底面与电芯底面同在 y=0（电芯就落在板上），共面本身没法靠挪位置解决；
+        // 靠材质里的 polygonOffset 把板稳定「压」在前面，见 geo/materials.ts
         geo.translate(
           (bb.min[0] + bb.max[0]) / 2 - pd.pack.origin[0],
           pd.pack.epoxy.t / 2,
