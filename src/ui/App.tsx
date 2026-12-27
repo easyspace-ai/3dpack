@@ -96,6 +96,11 @@ export function App(): React.ReactElement {
   const [toast, setToast] = React.useState('');
   /** 长任务进度文字（STEP 解析等），非空时画布顶部显示进度条 */
   const [busy, setBusy] = React.useState('');
+  /** 正在解析大模型时给个「取消」——46MB 的 STEP 在 OCCT 里要 2 分半，没有中断点只能 terminate */
+  const [busyCancelable, setBusyCancelable] = React.useState(false);
+  const refImportId = React.useRef(0);
+  /** 取消解析时要清掉计时器（否则每秒 tick 还在把 busy 文案写回来） */
+  const refImportStop = React.useRef<(() => void) | null>(null);
   /** 我的工程（本机方案库） */
   const [projOpen, setProjOpen] = React.useState(false);
   const [newOpen, setNewOpen] = React.useState(false);
@@ -1027,16 +1032,29 @@ export function App(): React.ReactElement {
     const vp = vpRef.current;
     if (!vp) return;
     const mb = Math.max(0.1, file.size / 1024 / 1024);
+    const step = /\.(step|stp)$/i.test(file.name);
+    // 实测（OCCT + WASM，单线程）：11MB ≈ 32s，20MB ≈ 79s，46MB ≈ 2.5min。
+    // 主要花在读 STEP 文本和建 B-rep 上，跟网格精度关系不大，所以先把预期说清楚。
+    const est = !step ? '几秒' : mb > 40 ? '2–3 分钟' : mb > 18 ? '60–90 秒' : mb > 6 ? '20–40 秒' : '十几秒';
     const t0 = Date.now();
-    setBusy(`正在解析 ${file.name}（${mb.toFixed(1)} MB）…`);
-    // 长解析（STEP 走 OCCT，十几秒）给个计时，避免"卡死"错觉
-    const tick = window.setInterval(() => {
-      const s2 = Math.round((Date.now() - t0) / 1000);
-      setBusy(`正在解析 ${file.name}（${mb.toFixed(1)} MB）· 已 ${s2}s`);
-    }, 1000);
-    void vp.loadReference(file).then((r) => {
+    const id = ++refImportId.current;
+    const paint = (stage: string): void => {
+      const sec = Math.round((Date.now() - t0) / 1000);
+      setBusy(`${stage} ${file.name}（${mb.toFixed(1)} MB）· 已 ${sec}s · 预计 ${est}`);
+    };
+    paint('正在解析');
+    setBusyCancelable(step && mb > 3);
+    const tick = window.setInterval(() => paint('正在解析'), 1000);
+    const stop = (): void => {
       window.clearInterval(tick);
+      refImportStop.current = null;
       setBusy('');
+      setBusyCancelable(false);
+    };
+    refImportStop.current = stop;
+    void vp.loadReference(file).then((r) => {
+      if (id !== refImportId.current) return; // 已取消 / 又选了新文件
+      stop();
       if (!r) {
         say('参考件解析失败（支持 glb / gltf / stl / obj / step）');
         return;
@@ -1048,8 +1066,8 @@ export function App(): React.ReactElement {
       const [sx, sy, sz] = r.size;
       say(`参考件已载入：${r.name}　${Math.round(sx)}×${Math.round(sy)}×${Math.round(sz)} mm`);
     }).catch((e: unknown) => {
-      window.clearInterval(tick);
-      setBusy('');
+      if (id !== refImportId.current) return;
+      stop();
       say(`参考件解析失败：${e instanceof Error ? e.message : String(e)}`);
     });
   };
@@ -1318,145 +1336,6 @@ export function App(): React.ReactElement {
           <button type="button" className="tb" title="保存工程到本地（⌘S / Ctrl+S）" onClick={onSave}>保存</button>
         </div>
         <div className="tb-group tail-group">
-          {refInfo ? (
-            <span className="ref-chip" title={refInfo.name}>
-              <em title={refInfo.name}>{refInfo.name}</em>
-              <input
-                type="number"
-                step={0.1}
-                min={0.01}
-                value={refInfo.scale}
-                onChange={(e) => {
-                  const k = Number(e.target.value) || 1;
-                  setRefInfo({ ...refInfo, scale: k });
-                  vpRef.current?.setReferenceViz({ scale: k });
-                }}
-              />
-              <i>×</i>
-              <button
-                type="button"
-                className={`ref-align${refPop ? ' on' : ''}`}
-                title="参考件对位：显示模式 / 旋转 / 按箱体尺寸对齐"
-                onClick={() => setRefPop((v) => !v)}
-              >对位</button>
-              <button
-                type="button"
-                title="移除参考件"
-                onClick={() => { vpRef.current?.clearReference(); setRefInfo(null); setRefPop(false); void clearRef().catch(() => undefined); }}
-              ><span className="ref-rm-lbl">移除</span><span className="ref-rm-ico">✕</span></button>
-              {refPop ? (
-                <div className="ref-pop">
-                  <div className="rp-row">
-                    <span className="rp-k">显示</span>
-                    <div className="seg">
-                      {([['shade', '实体'], ['wire', '线框'], ['hidden', '隐藏']] as const).map(([m, l]) => (
-                        <button
-                          type="button"
-                          key={m}
-                          className={refViz.mode === m ? 'on' : ''}
-                          onClick={() => { setRefViz({ ...refViz, mode: m }); vpRef.current?.setReferenceViz({ mode: m }); }}
-                        >{l}</button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="rp-row">
-                    <span className="rp-k">旋转</span>
-                    <div className="seg">
-                      {[0, 90, 180, 270].map((r) => (
-                        <button
-                          type="button"
-                          key={r}
-                          className={refViz.rot === r ? 'on' : ''}
-                          onClick={() => { setRefViz({ ...refViz, rot: r }); vpRef.current?.setReferenceViz({ rot: r }); }}
-                        >{r}°</button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="rp-row">
-                    <span className="rp-k">对齐</span>
-                    <div className="rp-al">
-                      {([['宽', 0, der.size.x], ['高', 1, der.size.y], ['深', 2, der.size.z]] as const).map(([l, ax, tgt]) => (
-                        <button
-                          type="button"
-                          key={l}
-                          title={`参考件${l}对齐到 ${tgt.toFixed(0)}mm`}
-                          onClick={() => {
-                            if (!vpRef.current || !refInfo) return;
-                            const k = vpRef.current.alignReference(ax, tgt);
-                            setRefInfo({ ...refInfo, scale: Math.round(k * 1000) / 1000 });
-                          }}
-                        >按{l} {tgt.toFixed(0)}</button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="rp-row">
-                    <span className="rp-k">定位</span>
-                    <div className="rp-pos">
-                      {(['X', 'Y', 'Z'] as const).map((l, i) => (
-                        <label key={l} className="cut-num">
-                          {l}
-                          <input
-                            className="mini-inp"
-                            type="number"
-                            step={1}
-                            value={refPos[i]}
-                            onChange={(e) => {
-                              const p3 = [...refPos] as [number, number, number];
-                              p3[i] = Number(e.target.value) || 0;
-                              setRefPos(p3);
-                              vpRef.current?.setReferencePos(p3);
-                            }}
-                          />
-                        </label>
-                      ))}
-                      <button
-                        type="button"
-                        className="mini"
-                        title="平移归零"
-                        onClick={() => { setRefPos([0, 0, 0]); vpRef.current?.setReferencePos([0, 0, 0]); }}
-                      >归零</button>
-                    </div>
-                  </div>
-                  <div className="rp-row">
-                    <span className="rp-k">开孔</span>
-                    <div className="rp-cut">
-                      <select
-                        className="mini-inp"
-                        title="在哪个面上开孔"
-                        value={refFace}
-                        onChange={(e) => setRefFace(e.target.value as 'auto' | PanelKey)}
-                      >
-                        <option value="auto">自动（最近面）</option>
-                        {(Object.keys(PANEL_LABEL) as PanelKey[]).map((k) => (
-                          <option key={k} value={k}>{PANEL_LABEL[k]}</option>
-                        ))}
-                      </select>
-                      <label className="cut-num" title="轮廓向外让出的量，抵消网格量化并留装配间隙">
-                        余量
-                        <input
-                          className="mini-inp"
-                          type="number"
-                          step={0.5}
-                          min={0}
-                          value={refGrow}
-                          onChange={(e) => setRefGrow(Math.max(0, Number(e.target.value) || 0))}
-                        />
-                      </label>
-                      <button type="button" className="mini" title="把工件挪到所选面上、投影居中并贴在外侧，然后开孔" onClick={refStick}>贴面</button>
-                      <button type="button" className="mini wide" title="按工件贴在这面上的轮廓开一个多边形孔" onClick={refCut}>按投影开孔</button>
-                      <button type="button" className="mini" title="删除由工件生成的开孔" onClick={clearRefCut}>清除</button>
-                    </div>
-                  </div>
-                  <div className="rp-note">
-                    原始 {refInfo.size[0].toFixed(0)}×{refInfo.size[1].toFixed(0)}×{refInfo.size[2].toFixed(0)} mm
-                    {vpRef.current?.getReferenceSize()
-                      ? ` · 当前 ${(vpRef.current.getReferenceSize() as number[]).map((v) => v.toFixed(0)).join('×')} mm`
-                      : ''}
-                  </div>
-                </div>
-              ) : null}
-            </span>
-          ) : null}
           <button type="button" className="ti more-btn" title="更多：新建 / 导入参考件 / 放大产品族 / 截图 / 沉浸模式" onClick={() => setMore((v) => !v)}>⋯</button>
           <button type="button" className="tb acc exp-btn" title="导出工程 / 展开图 / BOM / 模型（Ctrl+E）" onClick={() => setExportOpen(true)}>导出</button>
           {more ? (
@@ -1809,10 +1688,168 @@ export function App(): React.ReactElement {
         {immersive ? (
           <button className="imm-exit" type="button" onClick={() => setImmersive(false)}>退出沉浸 · Esc</button>
         ) : null}
+        {refInfo ? (
+        <div className="ref-pill" title={`${refInfo.name}（${refInfo.size.map((v) => Math.round(v)).join('×')} mm，缩放 ${refInfo.scale}×）`}>
+            <span className="ref-k">参考件</span>
+            <em title={refInfo.name}>{refInfo.name.replace(/\.(step|stp|glb|gltf|stl|obj)$/i, '')}</em>
+            <button
+              type="button"
+              className={`ref-align${refPop ? ' on' : ''}`}
+              title="参考件对位：缩放 / 显示模式 / 旋转 / 按箱体尺寸对齐"
+              onClick={() => setRefPop((v) => !v)}
+            >对位</button>
+            <button
+              type="button"
+              className="ref-x"
+              title="移除参考件"
+              onClick={() => { vpRef.current?.clearReference(); setRefInfo(null); setRefPop(false); void clearRef().catch(() => undefined); }}
+            >✕</button>
+            {refPop ? (
+              <div className="ref-pop">
+                <div className="rp-row">
+                  <span className="rp-k">缩放</span>
+                  <input
+                    className="mini-inp"
+                    type="number"
+                    step={0.1}
+                    min={0.01}
+                    value={refInfo.scale}
+                    onChange={(e) => {
+                      const k = Number(e.target.value) || 1;
+                      setRefInfo({ ...refInfo, scale: k });
+                      vpRef.current?.setReferenceViz({ scale: k });
+                    }}
+                  />
+                  <span className="rp-u">×</span>
+                </div>
+                <div className="rp-row">
+                  <span className="rp-k">显示</span>
+                  <div className="seg">
+                    {([['shade', '实体'], ['wire', '线框'], ['hidden', '隐藏']] as const).map(([m, l]) => (
+                      <button
+                        type="button"
+                        key={m}
+                        className={refViz.mode === m ? 'on' : ''}
+                        onClick={() => { setRefViz({ ...refViz, mode: m }); vpRef.current?.setReferenceViz({ mode: m }); }}
+                      >{l}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="rp-row">
+                  <span className="rp-k">旋转</span>
+                  <div className="seg">
+                    {[0, 90, 180, 270].map((r) => (
+                      <button
+                        type="button"
+                        key={r}
+                        className={refViz.rot === r ? 'on' : ''}
+                        onClick={() => { setRefViz({ ...refViz, rot: r }); vpRef.current?.setReferenceViz({ rot: r }); }}
+                      >{r}°</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="rp-row">
+                  <span className="rp-k">对齐</span>
+                  <div className="rp-al">
+                    {([['宽', 0, der.size.x], ['高', 1, der.size.y], ['深', 2, der.size.z]] as const).map(([l, ax, tgt]) => (
+                      <button
+                        type="button"
+                        key={l}
+                        title={`参考件${l}对齐到 ${tgt.toFixed(0)}mm`}
+                        onClick={() => {
+                          if (!vpRef.current || !refInfo) return;
+                          const k = vpRef.current.alignReference(ax, tgt);
+                          setRefInfo({ ...refInfo, scale: Math.round(k * 1000) / 1000 });
+                        }}
+                      >按{l} {tgt.toFixed(0)}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="rp-row">
+                  <span className="rp-k">定位</span>
+                  <div className="rp-pos">
+                    {(['X', 'Y', 'Z'] as const).map((l, i) => (
+                      <label key={l} className="cut-num">
+                        {l}
+                        <input
+                          className="mini-inp"
+                          type="number"
+                          step={1}
+                          value={refPos[i]}
+                          onChange={(e) => {
+                            const p3 = [...refPos] as [number, number, number];
+                            p3[i] = Number(e.target.value) || 0;
+                            setRefPos(p3);
+                            vpRef.current?.setReferencePos(p3);
+                          }}
+                        />
+                      </label>
+                    ))}
+                    <button
+                      type="button"
+                      className="mini"
+                      title="平移归零"
+                      onClick={() => { setRefPos([0, 0, 0]); vpRef.current?.setReferencePos([0, 0, 0]); }}
+                    >归零</button>
+                  </div>
+                </div>
+                <div className="rp-row">
+                  <span className="rp-k">开孔</span>
+                  <div className="rp-cut">
+                    <select
+                      className="mini-inp"
+                      title="在哪个面上开孔"
+                      value={refFace}
+                      onChange={(e) => setRefFace(e.target.value as 'auto' | PanelKey)}
+                    >
+                      <option value="auto">自动（最近面）</option>
+                      {(Object.keys(PANEL_LABEL) as PanelKey[]).map((k) => (
+                        <option key={k} value={k}>{PANEL_LABEL[k]}</option>
+                      ))}
+                    </select>
+                    <label className="cut-num" title="轮廓向外让出的量，抵消网格量化并留装配间隙">
+                      余量
+                      <input
+                        className="mini-inp"
+                        type="number"
+                        step={0.5}
+                        min={0}
+                        value={refGrow}
+                        onChange={(e) => setRefGrow(Math.max(0, Number(e.target.value) || 0))}
+                      />
+                    </label>
+                    <button type="button" className="mini" title="把工件挪到所选面上、投影居中并贴在外侧，然后开孔" onClick={refStick}>贴面</button>
+                    <button type="button" className="mini wide" title="按工件贴在这面上的轮廓开一个多边形孔" onClick={refCut}>按投影开孔</button>
+                    <button type="button" className="mini" title="删除由工件生成的开孔" onClick={clearRefCut}>清除</button>
+                  </div>
+                </div>
+                <div className="rp-note">
+                  原始 {refInfo.size[0].toFixed(0)}×{refInfo.size[1].toFixed(0)}×{refInfo.size[2].toFixed(0)} mm
+                  {vpRef.current?.getReferenceSize()
+                    ? ` · 当前 ${(vpRef.current.getReferenceSize() as number[]).map((v) => v.toFixed(0)).join('×')} mm`
+                    : ''}
+                </div>
+              </div>
+            ) : null}
+        </div>
+      ) : null}
         {busy ? (
           <div className="busy-bar">
             <i />
             <span>{busy}</span>
+            {busyCancelable ? (
+              <button
+                type="button"
+                className="busy-cancel"
+                title="停止解析（WASM 里没有中断点，只能直接杀掉解析线程）"
+                onClick={() => {
+                  refImportId.current += 1;
+                  refImportStop.current?.();
+                  void import('../io/meshIO').then((m) => m.cancelStepParse());
+                  say('已取消参考件解析');
+                }}
+              >取消</button>
+            ) : null}
           </div>
         ) : null}
         {toast ? <div className="toast">{toast}</div> : null}

@@ -236,28 +236,35 @@ button { cursor: pointer; }
 .seg .tb.on { background: var(--s4); color: var(--t1); box-shadow: var(--sh-1); }
 
 /* 参考件 chip */
-.ref-chip {
-  display: inline-flex; align-items: center; gap: 5px;
-  flex: 0 0 auto; white-space: nowrap;
-  height: 26px; padding: 0 4px 0 8px; margin-left: 2px;
-  background: var(--s2); border: 1px solid var(--line-strong); border-radius: 999px;
-  font-size: 10.5px; color: var(--t2); max-width: 236px;
+/* 参考件浮层：挂在画布左上（HUD 下方）。以前塞在顶栏里，长文件名会把 ⋯ / 导出 顶出屏幕 */
+.ref-pill {
+  position: absolute; left: 14px; top: 104px; z-index: 8;
+  display: flex; align-items: center; gap: 5px;
+  max-width: min(420px, calc(100% - 28px));
+  height: 30px; padding: 0 6px 0 10px;
+  background: rgba(13, 18, 25, 0.94); border: 1px solid var(--line-strong);
+  border-radius: 999px; backdrop-filter: blur(12px); box-shadow: var(--sh-2);
+  font-size: 11px; color: var(--t2); white-space: nowrap;
+  animation: pop-in 0.14s ease-out;
 }
-.ref-chip em { font-style: normal; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 108px; color: var(--t2); }
-.ref-chip input {
-  flex: none;
-  width: 42px; height: 18px; padding: 0 3px; text-align: center;
-  background: #0b1016; border: 1px solid var(--line); border-radius: 4px;
-  font-size: 10px; color: var(--t1); font-variant-numeric: tabular-nums;
+.ref-pill .ref-k {
+  flex: none; font-size: 9.5px; letter-spacing: 0.06em; color: var(--t4);
+  text-transform: uppercase;
 }
-.ref-chip i { flex: none; font-style: normal; color: var(--t4); }
-.ref-chip button {
+.ref-pill em {
+  font-style: normal; flex: 0 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 210px; color: var(--t1); font-weight: 560;
+}
+.ref-pill button {
   flex: none; white-space: nowrap;
-  height: 18px; padding: 0 7px; border-radius: 999px; line-height: 16px;
+  height: 20px; padding: 0 8px; border-radius: 999px; line-height: 18px;
   background: transparent; border: 1px solid var(--line-strong); color: var(--t3); font-size: 10px;
 }
-.ref-chip button:hover { color: #ffb3b7; border-color: rgba(242, 104, 111, 0.5); background: var(--bad-weak); }
-.ref-rm-ico { display: none; }
+.ref-pill button:hover { color: var(--t1); border-color: var(--accent-line); background: var(--accent-weak); }
+.ref-pill .ref-align.on { color: #b9d2ff; border-color: var(--accent-line); background: var(--accent-weak); }
+.ref-pill .ref-x { width: 20px; padding: 0; display: inline-grid; place-items: center; font-size: 9px; }
+.ref-pill .ref-x:hover { color: #ffb3b7; border-color: rgba(242, 104, 111, 0.5); background: var(--bad-weak); }
 
 /* 参考件对位弹层（fixed：顶栏 overflow hidden，不能挂在 chip 内定位） */
 
@@ -277,13 +284,10 @@ button { cursor: pointer; }
 /* 顶栏降级顺序（宁可少显示，也不许挤压或切掉尾部动作）：
    参考件细节 → 工程元信息 → 命令文字 → 编辑模式组 → 工作站 → 标题宽度 */
 @media (max-width: 1440px) {
-  .ref-chip input, .ref-chip i, .ref-chip .ref-rm-lbl { display: none; }
-  .ref-chip { max-width: 170px; }
+  .ref-pill em { max-width: 150px; }
 }
 @media (max-width: 1330px) {
   /* 名字留不全就不留，避免出现 "door-pa…" 这种半截字 */
-  .ref-chip em { display: none; }
-  .ref-chip { max-width: none; padding-left: 7px; }
 }
 @media (max-width: 1300px) {
   .proj-meta { display: none; }
@@ -300,7 +304,6 @@ button { cursor: pointer; }
 @media (max-width: 1160px) {
   .edit-group { display: none; }
   .title-inp { width: 124px; }
-  .ref-chip { display: none; }
 }
 @media (max-width: 1040px) {
   .ws-open { display: none; }
@@ -357,6 +360,11 @@ button { cursor: pointer; }
   animation: busy-spin 0.8s linear infinite;
 }
 @keyframes busy-spin { to { transform: rotate(360deg); } }
+.busy-cancel {
+  flex: none; height: 20px; padding: 0 9px; margin-left: 2px; border-radius: 999px;
+  background: transparent; border: 1px solid var(--line-strong); color: var(--t3); font-size: 10.5px;
+}
+.busy-cancel:hover { color: #ffb3b7; border-color: rgba(242, 104, 111, 0.5); background: var(--bad-weak); }
 
 /* 按串并自动排布 */
 .auto-arr {
@@ -383,7 +391,6 @@ button { cursor: pointer; }
 }
 .aa-go:hover { background: rgba(74, 158, 255, 0.24); color: #cfe2ff; }
 .st-chip.off { color: #ffcf8a; border-color: rgba(255, 176, 87, 0.45); background: rgba(255, 176, 87, 0.12); }
-.ref-chip .ref-align.on { color: var(--t1); border-color: rgba(74, 158, 255, 0.6); background: rgba(74, 158, 255, 0.14); }
 .ref-pop {
   position: fixed; right: 12px; top: 46px; z-index: 70;
   width: 244px; padding: 9px 10px;
@@ -1174,8 +1181,6 @@ input[type='range']:focus-visible { outline: none; }
 }
 @media (max-width: 1180px) {
   .proj-meta { display: none; }
-  .ref-chip em { display: none; }
-  .ref-chip { padding-left: 6px; }
 }
 @media (max-width: 1100px) {
   .narrow-hide { display: none; }
@@ -1189,10 +1194,6 @@ input[type='range']:focus-visible { outline: none; }
 }
 @media (max-width: 1000px) {
   /* 窄窗口：chip 只留「缩放值 ×」+ 一个 ✕ 按钮，绝不换行 */
-  .ref-chip { padding-left: 7px; }
-  .ref-rm-lbl { display: none; }
-  .ref-rm-ico { display: inline; font-size: 10px; }
-  .ref-chip button { padding: 0 5px; }
   .seg .tb { padding: 0 7px; }
 }
 @media (max-width: 900px) {
@@ -1576,7 +1577,7 @@ input[type='range']:focus-visible { outline: none; }
 
 /* 只读时：改文档的入口全收掉，免得"点了没反应" */
 .app.ro .io-group .tb:not(.acc) { display: none; }
-.app.ro .ref-chip { display: none; }
+.app.ro .ref-pill { display: none; }
 .app.ro .panel input,
 .app.ro .panel select,
 .app.ro .panel textarea,

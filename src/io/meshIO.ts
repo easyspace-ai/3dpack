@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ParsedMeshFile, RawMesh } from './meshTypes';
+import { loadMeshCache, saveMeshCache } from './refStore';
 
 export type StageFn = (stage: string, extra?: number) => void;
 
@@ -11,10 +12,40 @@ interface WorkerDone {
   meshes?: Array<{ position: Float32Array; index: Uint32Array | null; name?: string }>;
 }
 
+/**
+ * 网格精度按文件体积自适应：OCCT 的时间主要花在读 STEP 文本和建 B-rep 上，
+ * 但网格粗一档仍能省 15–20% 的三角化 + 之后显存上传的时间。
+ * 参考件只需要「看得清轮廓、对得上尺寸」，46MB 的装配体没必要做到 0.35mm。
+ */
+export function stepDeflection(bytes: number): { linearDeflection: number; angularDeflection: number } {
+  const mb = bytes / 1048576;
+  if (mb > 40) return { linearDeflection: 2, angularDeflection: 1.1 };
+  if (mb > 18) return { linearDeflection: 1.2, angularDeflection: 0.8 };
+  if (mb > 6) return { linearDeflection: 0.6, angularDeflection: 0.55 };
+  return { linearDeflection: 0.35, angularDeflection: 0.45 };
+}
+
+/** 正在跑的解析线程：取消时直接 terminate，WASM 里没有中断点 */
+const activeWorkers = new Set<Worker>();
+export function cancelStepParse(): void {
+  for (const w of activeWorkers) w.terminate();
+  activeWorkers.clear();
+}
+
+async function hashBuffer(buf: ArrayBuffer): Promise<string> {
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', buf);
+    return [...new Uint8Array(digest).slice(0, 12)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return `len${buf.byteLength}`;
+  }
+}
+
 /** STEP：放 Worker 里解析（大文件 40–80s，不冻结界面） */
-function parseStep(file: File, onStage?: StageFn, deflection = 0.35): Promise<ParsedMeshFile> {
+function parseStep(buf: ArrayBuffer, onStage?: StageFn, deflection = stepDeflection(buf.byteLength)): Promise<ParsedMeshFile> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('../workers/stepParse.worker.ts', import.meta.url), { type: 'module' });
+    activeWorkers.add(worker);
     const t0 = Date.now();
     let stage = 'loading';
     const timer = window.setInterval(() => {
@@ -29,6 +60,7 @@ function parseStep(file: File, onStage?: StageFn, deflection = 0.35): Promise<Pa
       const d = ev.data as WorkerDone;
       window.clearInterval(timer);
       worker.terminate();
+      activeWorkers.delete(worker);
       if (!d.ok || !d.meshes) {
         reject(new Error(d.error ?? 'STEP 解析失败'));
         return;
@@ -42,12 +74,12 @@ function parseStep(file: File, onStage?: StageFn, deflection = 0.35): Promise<Pa
     worker.onerror = (e) => {
       window.clearInterval(timer);
       worker.terminate();
+      activeWorkers.delete(worker);
       reject(new Error(`解析线程出错：${e.message || 'unknown'}`));
     };
-    void file.arrayBuffer().then((buf) => {
-      onStage?.('parsing');
-      worker.postMessage({ buf, linearDeflection: deflection, angularDeflection: 0.45 }, [buf]);
-    });
+    onStage?.('parsing');
+    // 注意：buf 转移给 Worker 后主线程就没了，所以哈希必须在转移之前算好（见 parseMeshFile）
+    worker.postMessage({ buf, ...deflection }, [buf]);
   });
 }
 
@@ -109,7 +141,20 @@ export function isMeshFile(name: string): boolean {
 
 export async function parseMeshFile(file: File, onStage?: StageFn): Promise<ParsedMeshFile> {
   const lower = file.name.toLowerCase();
-  if (lower.endsWith('.step') || lower.endsWith('.stp')) return parseStep(file, onStage);
+  if (lower.endsWith('.step') || lower.endsWith('.stp')) {
+    const buf = await file.arrayBuffer();
+    // 同一份文件第二次导入直接命中缓存；键取内容哈希，改名/改路径也能命中
+    const key = await hashBuffer(buf);
+    const hit = await loadMeshCache(key).catch(() => null);
+    if (hit && hit.meshes?.length) {
+      return { meshes: hit.meshes, ms: 0, note: `STEP · 缓存（${Math.round(hit.ms / 1000)}s 的活省了）`, cached: true };
+    }
+    onStage?.('loading');
+    const parsed = await parseStep(buf, onStage);
+    const tris = parsed.meshes.reduce((a, m) => a + (m.index ? m.index.length / 3 : m.position.length / 9), 0);
+    void saveMeshCache(key, { meshes: parsed.meshes, ms: parsed.ms, tris, savedAt: Date.now() }).catch(() => undefined);
+    return parsed;
+  }
   if (lower.endsWith('.stl')) return parseStl(file);
   if (lower.endsWith('.glb') || lower.endsWith('.gltf')) return parseGltf(file);
   if (lower.endsWith('.obj')) return parseObj(file);

@@ -10,4 +10,6 @@ export interface ParsedMeshFile {
   ms: number;
   /** STEP 才有的统计；STL/GLB 为 null */
   note?: string;
+  /** 命中本地解析缓存（同一份 STEP 第二次导入） */
+  cached?: boolean;
 }
