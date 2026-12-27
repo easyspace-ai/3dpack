@@ -2648,3 +2648,24 @@ v4.9.3 之后线上复测发现还剩一项会回弹：`编辑辅助`、`开孔�
 | 视口 dims / walls / aids / cuts | F / — / F / 0 | F / — / F / 0 |
 
 `view` 存档值与面板、画布三方一致。另在显示页补了一句提示：「箱体线框」的绿色拖拽手柄属于编辑辅助，编辑辅助关闭时只会亮外框（避免「点了线框没手柄」的误判）。`vitest` 169 passed，构建 `index-C5hUBwZ7.js`。
+
+## 69. v4.9.5 「质感外壳」找不到 + 老工程白屏
+
+用户看着归档截图问：这个有质感的外壳怎么看不到了？
+
+**结论：那是「箱体外观 · 实体」**（不透明钣金，`enclosure.shell.solid = true`），默认是「透视」——半透明壳、能看到里面电芯。原来只有**左上快设卡 → 显示 → 透视/实体/隐藏** 一个入口，藏得深，翻不到就以为功能没了。
+
+顺手在内置浏览器（干净 profile、但带着半年前的旧工程存档）里重现了**白屏**：`TypeError: Cannot read properties of undefined (reading 'enabled')`。两个独立原因：
+
+1. **老存档缺后加字段**。`fromProject()` 对 `version === 2 && packs[]` 的文档是直接 `as Doc` 强转，完全跳过迁移；早期 v2 的包没有 `balance`、`cover.vent`、`route`、`bms.insulator/standoff`，外壳没有 `shell.solid`。渲染时读到 `undefined.enabled` 就整个 root 崩掉。修法：新增 `deepFillPack()` 按电芯型号补齐这些字段（**不动任何 id**，否则会打断 `manualEdges` 的引用），并在 `fromProject()` 里对每个包套一遍；`shell.solid` 缺省补 `false`。
+2. **入口太深**。显示页「视口」第一行新增 `箱体外观 [透视 | 实体 | 隐藏]` 三态，和快设卡同一个数据源（`st.commit` / `st.setEnc`），一眼可点。
+
+**验证**
+
+| 检查 | 结果 |
+|---|---|
+| 缺字段旧档（删掉 balance/divider/cable/route/cover.vent/bms.*）注入 localStorage 后刷新 | `root` 7866 字符、canvas 正常、不白屏 |
+| 显示页点「实体」 | `shell.solid = true`，画布变成不透明钣金外壳 |
+| 点「透视」 | 回到半透明，能看到内部排布 |
+| 按钮高亮 | 当前态为 primary，另两个 ghost |
+| `vitest` / 构建 | 169 passed / `index-C3pOBnT7.js` |

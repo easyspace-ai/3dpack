@@ -885,6 +885,8 @@ input[type='range']:focus-visible { outline: none; }
 .btn.primary:hover { background: linear-gradient(180deg, #6c9dff, #4a84f5); color: #fff; }
 .btn.ghost { background: transparent; }
 .btn.ghost:hover { background: var(--s3); }
+.row-ctrl.seg3 { gap: 4px; }
+.row-ctrl.seg3 .btn { flex: 1 1 0; min-width: 0; padding: 0 2px; height: 26px; font-size: 11px; }
 .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .btn-row .btn { flex: 1 1 auto; min-width: 0; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

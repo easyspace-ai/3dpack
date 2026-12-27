@@ -135,7 +135,7 @@ export function createEnclosure(): Enclosure {
     // top 14：采样线从极柱抬 12 mm 走，盖下再留 2 mm —— 默认工程不该自己就不过体检
     clearance: { left: 3, right: 3, bottom: 2, top: 14, front: 3, back: 3 },
     visible: true,
-    shell: { enabled: true, t: 2, opacity: 0.09 },
+    shell: { enabled: true, t: 2, opacity: 0.09, solid: false },
     cutouts: [
       { id: newId('cut'), panel: 'left', kind: 'circle', w: 0, h: 0, r: 25, uv: [0, 30], label: '航插孔' },
     ],

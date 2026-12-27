@@ -946,13 +946,22 @@ export function RightPanel(props: {
       </Section>
 
       <Section title="视口" tab="view" hint={doc.view.clip >= 0.999 ? '完整' : `剖切 ${Math.round(doc.view.clip * 100)}%`}>
+        {/* 箱体外观三态：和左上快设卡同一个开关，放到显示页第一行，别让人为了看一眼实体外壳去翻快设卡 */}
+        <div className="row">
+          <span className="row-label">箱体外观</span>
+          <span className="row-ctrl seg3">
+            <Button kind={!doc.enclosure.visible ? 'ghost' : doc.enclosure.shell.solid ? 'ghost' : 'primary'} onClick={() => st.commit((d) => { d.enclosure.visible = true; d.enclosure.shell.solid = false; }, '箱体回透视')}>透视</Button>
+            <Button kind={doc.enclosure.visible && doc.enclosure.shell.solid ? 'primary' : 'ghost'} onClick={() => st.commit((d) => { d.enclosure.visible = true; d.enclosure.shell.solid = true; }, '箱体切实体')}>实体</Button>
+            <Button kind={doc.enclosure.visible ? 'ghost' : 'primary'} onClick={() => st.setEnc({ visible: false })}>隐藏</Button>
+          </span>
+        </div>
         <Toggle label="箱体线框" checked={props.view.box} onChange={() => props.onToggleBox()} />
         <Toggle label="尺寸标注" checked={props.view.dims} onChange={() => props.onToggleDims()} />
         <Toggle label="接线模式" checked={props.view.wire} onChange={() => props.onToggleWire()} />
         <Toggle label="电芯编号" checked={doc.view.showNumbers} onChange={(v) => st.setView({ showNumbers: v })} />
         <Toggle label="编辑辅助" checked={doc.view.showAids !== false} onChange={(v) => st.setView({ showAids: v })} />
         <Toggle label="开孔框" checked={doc.view.showCuts !== false} onChange={(v) => st.setView({ showCuts: v })} />
-        <p className="tip">蓝框 / 红框只是孔的定位框，关掉不影响真实开孔；「箱体线框」的绿色拖拽手柄属于编辑辅助，编辑辅助关闭时只会亮外框。</p>
+        <p className="tip">「实体」是不透明钣金外观（转到底下能看到真实箱底），「透视」能看里面排布；蓝框 / 红框只是孔的定位框，关掉不影响真实开孔。绿色拖拽手柄属于编辑辅助，编辑辅助关闭时只会亮外框。</p>
         <Slide
           label="剖切位置"
           value={doc.view.clip}
