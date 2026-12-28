@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { alignScale, rotatedSize } from '../domain/refAlign';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { buildStudioEnv } from './studioEnv';
+import { createPost, type PostChain } from './post';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Doc, Pack, PanelKey, PoleRef, Vec3 } from '../doc/types';
 import type { Derived, PackDerived } from '../doc/derive';
@@ -71,6 +72,8 @@ export class Viewport {
   readonly scene = new THREE.Scene();
 
   private renderer: THREE.WebGLRenderer;
+  /** 后处理链（GTAO 实时遮蔽 + 泛光 + SMAA + 输出） */
+  private post: PostChain | null = null;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private mats: Mats;
@@ -252,13 +255,66 @@ export class Viewport {
     this.controls.maxPolarAngle = Math.PI * 0.99;
     this.controls.target.set(0, 100, 0);
 
+    // 画质链必须在建环境之前就位：背景色 / 点阵配色都要按"是否走后处理"来定
+    // 画质档位可以从 URL 调：?ao=0 关掉实时遮蔽（低配机/排查用），?bloom=0 关泛光，
+    // ?post=0 整条关掉回到老路径，?smaa=0 关后置抗锯齿，?msaa=4 开 4×MSAA
+    const qs = new URLSearchParams(window.location.search);
+    this.post = createPost(this.renderer, this.scene, this.camera, this.container.clientWidth, this.container.clientHeight, {
+      radius: 30,
+      thickness: 16,
+      strength: 0.9,
+      bloom: qs.get('bloom') === '0' ? 0 : 0.2,
+      // MSAA 默认关：4×MSAA 在 2 倍屏上是纯显存/带宽开销（实测掉 10fps），抗锯齿交给更便宜的 SMAA。
+      // 想要更硬的边缘就加 ?msaa=4
+      samples: qs.get('msaa') === '4' ? 4 : 0,
+      smaa: qs.get('smaa') !== '0',
+    });
+    if (qs.get('ao') === '0') this.post.setAO(false);
+    // ?ao=1 强制常开（截图/对比用，跳过下面的低配自动降级）
+    if (qs.get('ao') === '1') { this.post.setAO(true); this.perfChecked = true; }
+    if (qs.get('post') === '0') this.post.setEnabled(false);
+    // 后处理是"先画到线性缓冲、最后统一调色"，背景/雾色会明显压暗，这里补回来
+    if (this.post.isEnabled()) this.applyPostGain();
+
     this.setupEnvironment();
     this.scene.add(this.shellGroup, this.packRoot, this.selGroup, this.partsGroup, this.issueGroup);
     this.overlay.add(this.gizmo, this.wireMark, this.cornerHandles, this.cornerBox, this.bmsHandles, this.cutHandles);
+    // 辅助件（标注牌、尺寸线、箭头、拖拽手柄、问题红标）不进遮蔽缓冲，见 post.ts 里的说明
+    for (const g of [this.dimGroup, this.guideGroup, this.wallHandles, this.measureGroup, this.issueGroup, this.selGroup]) {
+      g.userData.noAO = true;
+    }
+
     this.setupCube();
     this.bindEvents();
     this.loop();
     (window as unknown as { __pf?: Viewport }).__pf = this;
+  }
+
+  /** 低配机自保：开机 2 秒内实测帧率顶不住，就先把实时遮蔽关掉（画面略降，交互不卡） */
+  private perfFrames = 0;
+  private perfStart = 0;
+  private perfChecked = false;
+  private watchPerf(): void {
+    if (this.perfChecked) return;
+    const now = performance.now();
+    if (this.perfStart === 0) this.perfStart = now;
+    this.perfFrames += 1;
+    const span = now - this.perfStart;
+    if (span < 2000) return;
+    this.perfChecked = true;
+    const fps = (this.perfFrames / span) * 1000;
+    if (fps < 26 && this.post?.isEnabled()) this.post.setAO(false);
+  }
+
+  /** 后处理开启时把背景/雾色补亮、曝光校准，细节见调用处注释 */
+  private applyPostGain(): void {
+    // 按实测反推的"分通道"倍率：ACES 对暗部压缩不是线性的，等倍放大蓝色会偏蓝，
+    // 三个通道分别补（4.25 / 3.42 / 3.04）才能把背景色拉回和老路径一致的 (13,19,27)
+    const bg = new THREE.Color(C.bg);
+    bg.setRGB(bg.r * 4.25, bg.g * 3.42, bg.b * 3.04);
+    this.scene.background = bg;
+    if (this.scene.fog) this.scene.fog.color.copy(bg);
+    this.renderer.toneMappingExposure = 0.82;
   }
 
   // ───────────────────────── 环境 ─────────────────────────
@@ -330,10 +386,11 @@ export class Viewport {
       tex.anisotropy = 8;
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.needsUpdate = true;
+      const dotColor = new THREE.Color(color).multiplyScalar(this.post?.isEnabled() ? 2.6 : 1);
       const m = new THREE.Mesh(
         new THREE.PlaneGeometry(span, span),
         new THREE.MeshBasicMaterial({
-          color,
+          color: dotColor,
           map: tex,
           transparent: true,
           opacity,
@@ -2125,8 +2182,14 @@ export class Viewport {
     const h = this.container.clientHeight;
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, w, h);
-    this.renderer.clear();
-    this.renderer.render(this.scene, this.camera);
+    if (this.post) {
+      this.post.render();
+      // composer 的最后一趟把结果写进画布，之后叠层要按"画布已有内容"继续画
+      this.renderer.autoClear = false;
+    } else {
+      this.renderer.clear();
+      this.renderer.render(this.scene, this.camera);
+    }
     this.renderer.clearDepth();
     this.renderer.render(this.overlay, this.camera);
     return this.renderer.domElement.toDataURL('image/png');
@@ -3089,6 +3152,7 @@ export class Viewport {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.post?.setSize(w, h);
   };
 
   private drawAxis(): void {
@@ -3122,6 +3186,7 @@ export class Viewport {
   private loop = (): void => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
+    this.watchPerf();
     if (this.tween) {
       this.tween.t = Math.min(1, this.tween.t + 0.06);
       const e = 1 - Math.pow(1 - this.tween.t, 3);
@@ -3155,8 +3220,13 @@ export class Viewport {
     if (w === 0 || h === 0) return;
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, w, h);
-    this.renderer.clear();
-    this.renderer.render(this.scene, this.camera);
+    if (this.post) {
+      // 主场景走后处理链（GTAO/泛光/色调映射都在链里）
+      this.post.render();
+    } else {
+      this.renderer.clear();
+      this.renderer.render(this.scene, this.camera);
+    }
     this.renderer.clearDepth();
     this.renderer.render(this.overlay, this.camera);
     const size = 104;
@@ -3189,6 +3259,8 @@ export class Viewport {
     el.removeEventListener('pointerup', this.onUp);
     this.controls.dispose();
     this.disposeSets();
+    this.post?.dispose();
+    this.post = null;
     this.renderer.dispose();
     if (el.parentElement) el.parentElement.removeChild(el);
     this.axisCv.remove();

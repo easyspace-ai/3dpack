@@ -2870,3 +2870,30 @@ v4.9.3 之后线上复测发现还剩一项会回弹：`编辑辅助`、`开孔�
 - 顶视放大 5 连拍字节 `2237900×5` 完全一致；顶面看得见板缝、焊环、防爆阀刻线、条码（`docs/shots/v54-top-cap.png`）。
 - 适配视图 `docs/shots/v54-fit.png`：电芯缝是暗的，顶面不再发白，背景是点阵。
 - 校验链：`tsc --noEmit` 通过，`vitest` 169 passed，`npm run build` 产出 `index-Dvk-pXx3.js`。
+
+## 76 v5.5 屏幕空间实时遮蔽：先在后处理链上把"画面"推到上限
+
+### 为什么没直接换 WebGPU 渲染器
+上一轮定的是"WebGPU 把画面推到上限 + 把领域层抽干净"。先落地的是**后处理链**，仍然跑在 `WebGLRenderer` 上（`src/view/post.ts`，`EffectComposer + GTAOPass + UnrealBloomPass + SMAAPass + OutputPass`）。理由三条，都是"先别把能用的东西弄坏"：
+
+1. `WebGPURenderer` 不收 GLSL 材质，项目里大量自写 shader（顶盖印刷、条码、点阵、箔材、缝隙板）得整体改写成 TSL——这是**重写**，不是"换渲染器"。
+2. `toDataURL` / `captureStream` 是 GIF、合箱动画视频、工程报告、车间包的底座；WebGPU canvas 上这两条要单独验证，验不过就是功能回退。
+3. "不够游戏级"的主因是**没有接触遮蔽和调色**，换引擎不会自动变好看；而后处理链在 GL 上就能拿到，且导出路径零风险。
+
+所以本轮把画面吃到现有管线的上限，WebGPU 迁移留给桌面版阶段再评估（那时不必背 GIF/视频这些浏览器导出包袱）。
+
+### 链条
+线性 HDR 缓冲 → GTAO（半分辨率，`radius 30mm / thickness 16mm / strength 0.9 / samples 8` + Poisson 降噪）→ 轻泛光（半分辨率 `0.2`）→ SMAA → 统一 ACES 调色输出。
+
+- **不做时间抖动**：`GTAOPass` 的噪声图是**一次性生成、固定在屏幕空间**的静态纹理（源码里没有 `time`/`Math.random`），转动视角不会有"沙沙"感——这正是第 74 节踩过的坑（逐帧变化的高频信息 = 闪）。静止 4 连拍字节完全一致，可直接当验收证据。
+- **辅助件不进遮蔽缓冲**：`GTAOPass.overrideVisibility()` 只跳 `Points`/`Line`，尺寸标注是 `Sprite`、箭头/手柄是 Mesh，会被当实体写进法线/深度缓冲，遮蔽图上出现硬黑块。做法是在 `post.ts` 里包装该方法，把 `userData.noAO === true` 的对象强制隐藏（`dimGroup / guideGroup / wallHandles / measureGroup / issueGroup / selGroup`）。
+- **背景与雾色单独补偿**：three 的 `WebGLRenderer` 渲染到 render target 时强制 `NoToneMapping` 并把目标色彩空间锁成 `LinearSRGBColorSpace`，于是"逐片元 ACES"变成"整图 ACES"，清屏色被压到接近全黑（实测同机位平均亮度 31.18 → 26.03）。`applyPostGain()` 按实测反推**分通道**倍率（4.25 / 3.42 / 3.04，等倍放大会偏蓝），曝光从 0.88 校到 0.82；两点阵背景因 `toneMapped:false` 被压没，单独乘 2.6。
+- **调参入口**：`?ao=0` 关实时遮蔽、`?ao=1` 强制常开、`?bloom=0`、`?post=0` 整链回退老路径、`?smaa=0`、`?msaa=4`。
+
+### 性能（同一台机器 2880×1626）
+最初 `samples 16 + 4×MSAA + 全分辨率` 只有 **13fps**。逐项拆：`?post=0` 60.3、关遮蔽 23、关泛光 13.2、关 SMAA 13.6；`?msaa=0` 23.7。据此三刀：**MSAA 默认关**（纯带宽开销，抗锯齿交给 SMAA）、**遮蔽与泛光都降到半分辨率**、**遮蔽采样 16→8**（配 Poisson 降噪肉眼无差）。最终 **42~45fps**，另加 `watchPerf()`：开机 2 秒内实测低于 26fps 就自动关掉实时遮蔽（画面略降，交互不卡）。
+
+### 验证
+- 静止 4 连拍字节完全一致；遮蔽开/关差分精确落在电芯缝、板缝、箱壁转角、线缆与标签边缘（mean 0.55，2.9% 像素变化）。
+- 截图：`docs/shots/v55-fit.png`（后处理全开）、`docs/shots/v55-iso.png`、`docs/shots/v55-zoom.png`（放大近景，接触暗部明显）、`docs/shots/v55-off-old.png`（`?post=0` 老路径对照）。
+- 校验链：`tsc --noEmit` 通过、`vitest` 169 passed、`npm run build` 产出 `index-qbCcl3iZ.js`。
