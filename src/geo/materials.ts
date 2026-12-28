@@ -1,11 +1,13 @@
 import * as THREE from 'three';
+import type { CellType } from '../doc/types';
+import { capTexture } from './capDetail';
 
 export const C = {
   bg: 0x0d131b,
   accent: 0x2f9cff,
   // 电芯本体：以前是偏近黑的藏青，反射环境光后整体发闷；抬亮到能看见蓝
   cellBody: 0x2263b8,
-  cellTop: 0xafbccc,
+  cellTop: 0xa4b1c1,
   pole: 0xc9d3e0,
   bar: 0xc9762a,
   epoxy: 0xe8dc8a,
@@ -93,7 +95,7 @@ export function createMaterials(): Mats {
       metalness: 0.05,
       roughness: 0.8,
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.05,
       depthWrite: false,
       // 单面：双面半透明箱板在转动时会前后两层混色，盖板看起来"发虚/忽明忽暗"
       side: THREE.FrontSide,
@@ -115,7 +117,7 @@ export function createMaterials(): Mats {
       clearcoat: 0.55,
       clearcoatRoughness: 0.24,
     }),
-    foam: new THREE.MeshStandardMaterial({ color: C.foam, ...base, metalness: 0.02, roughness: 0.98 }),
+    foam: new THREE.MeshStandardMaterial({ color: C.foam, ...base, metalness: 0.02, roughness: 0.98, vertexColors: true }),
     shell: new THREE.MeshPhysicalMaterial({
       color: C.shell,
       ...base,
@@ -139,4 +141,34 @@ export function createMaterials(): Mats {
     edge: new THREE.LineBasicMaterial({ color: 0x3a4a5e, transparent: true, opacity: 0.55 }),
     select: new THREE.MeshBasicMaterial({ color: C.accent, transparent: true, opacity: 0.22, depthWrite: false }),
   };
+}
+
+/**
+ * 顶盖材质：只有"朝上的那个面"贴细节图（板缝/焊环/防爆阀刻线），其余五面用素板。
+ * BoxGeometry 分组顺序 px,nx,py,ny,pz,nz；CylinderGeometry 是 侧面,顶,底。
+ */
+const capCache = new Map<string, THREE.Material | THREE.Material[]>();
+
+export function capMaterials(type: CellType, mats: Mats): THREE.Material | THREE.Material[] {
+  const key = [type.form, type.t, type.w, type.model, type.capAh].join('|');
+  const hit = capCache.get(key);
+  if (hit) return hit;
+  const tex = capTexture(type);
+  const face = mats.cellTop.clone();
+  face.map = tex;
+  face.bumpMap = tex;
+  face.bumpScale = 2.4;
+  face.needsUpdate = true;
+  const plain = mats.cellTop;
+  const out: THREE.Material | THREE.Material[] =
+    type.form === 'cylinder' ? [plain, face, plain] : [plain, plain, face, plain, plain, plain];
+  capCache.set(key, out);
+  return out;
+}
+
+export function clearCapMaterials(): void {
+  for (const m of capCache.values()) {
+    for (const one of Array.isArray(m) ? m : [m]) if (one !== undefined) one.dispose();
+  }
+  capCache.clear();
 }

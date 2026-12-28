@@ -29,10 +29,13 @@ export function termHalf(type: CellType): number {
 
 /** 编号贴片的抬升量：一顶一底时正极在中心，编号要让到极柱之上 */
 export function numberLift(type: CellType): number {
-  return termLayoutOf(type) === 'both-ends' ? 5.2 : 2.6;
+  return termLayoutOf(type) === 'both-ends' ? 5.2 : 5.0;
 }
 
-/** 编号贴片沿宽向的偏移：一顶一底时让开正中间的极柱 */
+/**
+ * 编号贴片沿宽向的偏移：一顶一底时让开正中间的极柱。
+ * 单端两极保持居中，两边各有极柱，挡的是顶盖对角——防爆阀改放到对角空白处。
+ */
 export function numberShiftZ(type: CellType): number {
   return termLayoutOf(type) === 'both-ends' ? -type.w * 0.24 : 0;
 }

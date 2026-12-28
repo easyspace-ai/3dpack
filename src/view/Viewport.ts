@@ -6,6 +6,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Doc, Pack, PanelKey, PoleRef, Vec3 } from '../doc/types';
 import type { Derived, PackDerived } from '../doc/derive';
 import { cellBodyMaterials } from '../geo/cellWrap';
+import { capMaterials } from '../geo/materials';
+import { bakeFloorAO, gapShadowPlate } from '../geo/ao';
 import { createMaterials, C, type Mats } from '../geo/materials';
 import { buildCellGeometry, cellSig, createNumberMesh, tileOf, type CellGeo, type NumberMesh } from '../geo/cellMesh';
 import { barGeometry, cellBoxEdges } from '../geo/bar';
@@ -301,48 +303,54 @@ export class Viewport {
     under.position.set(160, -900, 420);
     this.scene.add(under);
 
-    const grid = new THREE.Mesh(
-      new THREE.PlaneGeometry(12000, 12000),
-      new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        uniforms: {
-          uFine: { value: new THREE.Color(C.gridThin) },
-          uBold: { value: new THREE.Color(C.gridBold) },
-          uFog: { value: new THREE.Color(C.bg) },
-        },
-        vertexShader: /* glsl */ `
-          varying vec3 vPos;
-          void main() {
-            vec4 wp = modelMatrix * vec4(position, 1.0);
-            vPos = wp.xyz;
-            gl_Position = projectionMatrix * viewMatrix * wp;
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          uniform vec3 uFine;
-          uniform vec3 uBold;
-          uniform vec3 uFog;
-          varying vec3 vPos;
-          void main() {
-            vec2 p = vPos.xz;
-            vec2 g1 = abs(fract(p / 50.0 - 0.5) - 0.5) / fwidth(p / 50.0);
-            vec2 g2 = abs(fract(p / 500.0 - 0.5) - 0.5) / fwidth(p / 500.0);
-            float l1 = 1.0 - min(min(g1.x, g1.y), 1.0);
-            float l2 = 1.0 - min(min(g2.x, g2.y), 1.0);
-            vec3 col = mix(uFine, uBold, l2);
-            float a = max(l1 * 0.55, l2 * 0.9);
-            float d = length(p);
-            a *= smoothstep(5200.0, 900.0, d);
-            if (a < 0.01) discard;
-            gl_FragColor = vec4(mix(col, uFog, 0.15), a * 0.85);
-          }
-        `,
-      }),
-    );
-    grid.rotation.x = -Math.PI / 2;
-    grid.position.y = -0.35;
-    this.scene.add(grid);
+    // 背景：点阵（不是线网格）
+    // 之前用过逐像素算的圆点 shader，问题是平面在掠射角上被拉得很长，fwidth 跟着暴涨，
+    // 点会变成一片拖长的灰斑。改成贴图点阵 + mipmap：远处自动融进背景，近处清晰，零摩尔纹。
+    const dotLayer = (spacing: number, radiusMm: number, color: number, opacity: number, order: number): THREE.Mesh => {
+      const S = 128;
+      const cv = document.createElement('canvas');
+      cv.width = S;
+      cv.height = S;
+      const ctx = cv.getContext('2d')!;
+      const rpx = Math.max(1.6, (radiusMm / spacing) * S);
+      // 硬边圆点（只留 1px 羽化）：软渐变糊出来的点在缩小时会整体消失，硬边+mipmap 才是清晰点阵
+      const g = ctx.createRadialGradient(S / 2, S / 2, Math.max(0.2, rpx - 0.9), S / 2, S / 2, rpx + 0.6);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.72, 'rgba(255,255,255,1)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(S / 2, S / 2, rpx + 0.6, 0, Math.PI * 2);
+      ctx.fill();
+      const tex = new THREE.CanvasTexture(cv);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      const span = 12000;
+      tex.repeat.set(span / spacing, span / spacing);
+      tex.anisotropy = 8;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(span, span),
+        new THREE.MeshBasicMaterial({
+          color,
+          map: tex,
+          transparent: true,
+          opacity,
+          depthWrite: false,
+          fog: true,
+          toneMapped: false,
+        }),
+      );
+      m.rotation.x = -Math.PI / 2;
+      m.position.y = -0.35;
+      m.renderOrder = order;
+      m.userData.partName = '背景点阵';
+      this.scene.add(m);
+      return m;
+    };
+    dotLayer(40, 1.5, C.gridThin, 0.72, 0);
+    dotLayer(400, 3.2, C.gridBold, 0.62, 1);
 
     // 落地软阴影：一张径向渐变贴图，压在模型脚下
     const shCv = document.createElement('canvas');
@@ -587,7 +595,7 @@ export class Viewport {
       const body = new THREE.InstancedMesh(geo.body, cellBodyMaterials(type, this.mats), capacity);
       body.castShadow = true;
       body.receiveShadow = true;
-      const cap = new THREE.InstancedMesh(geo.cap, this.mats.cellTop, capacity);
+      const cap = new THREE.InstancedMesh(geo.cap, capMaterials(type, this.mats), capacity);
       cap.castShadow = true;
       cap.receiveShadow = true;
       const poles = new THREE.InstancedMesh(geo.poles, this.mats.pole, capacity);
@@ -628,7 +636,7 @@ export class Viewport {
         capacity,
         used: 0,
         entries: [],
-        numberSize: type.form === 'cylinder' ? type.w * 0.62 : Math.min(type.t, type.w) * 0.78,
+        numberSize: type.form === 'cylinder' ? type.w * 0.62 : Math.min(type.t, type.w) * 0.6,
       });
     }
   }
@@ -705,9 +713,10 @@ export class Viewport {
         arr.push(
           new THREE.Matrix4().compose(
             new THREE.Vector3(
-              c.pos[0] + pd.pack.origin[0],
+              // 偏移量要跟着电芯自身的转角一起转，否则 90° 摆放的电芯编号会跑到邻位上去
+              c.pos[0] + pd.pack.origin[0] + numberShiftZ(pd.type) * Math.sin(((c.rot ?? 0) * Math.PI) / 180),
               c.pos[1] + pd.type.h + numberLift(pd.type) + (this.doc?.view.numLift ?? 0) + lift,
-              c.pos[2] + pd.pack.origin[2] + numberShiftZ(pd.type),
+              c.pos[2] + pd.pack.origin[2] + numberShiftZ(pd.type) * Math.cos(((c.rot ?? 0) * Math.PI) / 180),
             ),
             new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ((c.rot ?? 0) * Math.PI) / 180),
             new THREE.Vector3(
@@ -1160,9 +1169,18 @@ export class Viewport {
           box(t, h, d, cx + w / 2 - t / 2, h / 2, cz),
           box(t, h, d, cx - w / 2 + t / 2, h / 2, cz),
         ]);
+        bakeFloorAO(geo, 34, 0.58);
         const fm = new THREE.Mesh(geo, this.mats.foam);
         fm.userData.partName = '泡棉包覆';
         g.add(fm);
+        // 电芯缝的暗：在阵列底下垫一张渐隐深色板，缝隙看下去是"深"的
+        const plate = gapShadowPlate(bb.max[0] - bb.min[0] + 10, bb.max[2] - bb.min[2] + 10);
+        plate.position.set(
+          (bb.min[0] + bb.max[0]) / 2 - pd.pack.origin[0],
+          bb.min[1] - pd.pack.origin[1] + 0.4,
+          (bb.min[2] + bb.max[2]) / 2 - pd.pack.origin[2],
+        );
+        g.add(plate);
       }
 
       // 内部线缆：总正/总负 → 保护板
