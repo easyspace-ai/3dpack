@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { alignScale, rotatedSize } from '../domain/refAlign';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { buildStudioEnv } from './studioEnv';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Doc, Pack, PanelKey, PoleRef, Vec3 } from '../doc/types';
 import type { Derived, PackDerived } from '../doc/derive';
+import { cellBodyMaterials } from '../geo/cellWrap';
 import { createMaterials, C, type Mats } from '../geo/materials';
 import { buildCellGeometry, cellSig, createNumberMesh, tileOf, type CellGeo, type NumberMesh } from '../geo/cellMesh';
 import { barGeometry, cellBoxEdges } from '../geo/bar';
@@ -167,6 +168,8 @@ export class Viewport {
   private panelPending = false;
   /** 吸附辅助线（拖动中命中中线 / 贴边时亮起） */
   private guideGroup = new THREE.Group();
+  /** 落地软阴影：把模型「压」在地面上，不然深色背景里像是飘着 */
+  private groundShadow!: THREE.Mesh;
   /** 按下时先挂起：真正拖动超过 4px 才开始拖，避免「点一下就把元器件挪走」 */
   private pendingPanel: { kind: 'cut' | 'part'; id: string; key: PanelKey; cx: number; cy: number } | null = null;
   private arrayStepPx = 1;
@@ -205,7 +208,7 @@ export class Viewport {
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.92;
+    this.renderer.toneMappingExposure = 0.88;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.localClippingEnabled = true;
@@ -258,11 +261,9 @@ export class Viewport {
 
   // ───────────────────────── 环境 ─────────────────────────
   private setupEnvironment(): void {
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environment = env;
-    this.scene.environmentIntensity = 0.55;
-    pmrem.dispose();
+    this.scene.environment = buildStudioEnv(this.renderer);
+    // 自研棚灯已经分好主/补/轮廓三块，全强度吃进去才有金属感（RoomEnvironment 时代是 0.55）
+    this.scene.environmentIntensity = 0.82;
 
     this.refGroup.add(this.refBase);
     this.scene.add(this.refGroup);
@@ -272,10 +273,10 @@ export class Viewport {
     this.scene.add(this.dimGroup);
     this.scene.add(this.guideGroup);
 
-    this.scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x0d1520, 0.3));
+    this.scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x0d1520, 0.18));
 
-    const key = new THREE.DirectionalLight(0xffffff, 1.7);
-    key.position.set(700, 1000, 520);
+    const key = new THREE.DirectionalLight(0xffffff, 1.32);
+    key.position.set(620, 1250, 300);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
     key.shadow.camera.left = -900;
@@ -338,6 +339,28 @@ export class Viewport {
     grid.rotation.x = -Math.PI / 2;
     grid.position.y = -0.35;
     this.scene.add(grid);
+
+    // 落地软阴影：一张径向渐变贴图，压在模型脚下
+    const shCv = document.createElement('canvas');
+    shCv.width = 256;
+    shCv.height = 256;
+    const shCtx = shCv.getContext('2d')!;
+    const sg = shCtx.createRadialGradient(128, 128, 10, 128, 128, 126);
+    sg.addColorStop(0, 'rgba(0,0,0,0.72)');
+    sg.addColorStop(0.42, 'rgba(0,0,0,0.55)');
+    sg.addColorStop(0.72, 'rgba(0,0,0,0.20)');
+    sg.addColorStop(1, 'rgba(0,0,0,0)');
+    shCtx.fillStyle = sg;
+    shCtx.fillRect(0, 0, 256, 256);
+    const shTex = new THREE.CanvasTexture(shCv);
+    this.groundShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false, opacity: 0.85 }),
+    );
+    this.groundShadow.renderOrder = 1;
+    this.groundShadow.position.y = -0.45;
+    this.groundShadow.scale.set(1, 1, 1);
+    this.scene.add(this.groundShadow);
   }
 
   private setupCube(): void {
@@ -557,7 +580,7 @@ export class Viewport {
       }
       const capacity = Math.max(32, der.packs.filter((x) => x.type.id === id).reduce((s, x) => s + x.pack.cells.length, 0) + CELL_EXTRA);
       const geo = buildCellGeometry(type);
-      const body = new THREE.InstancedMesh(geo.body, this.mats.cellBody, capacity);
+      const body = new THREE.InstancedMesh(geo.body, cellBodyMaterials(type, this.mats), capacity);
       body.castShadow = true;
       body.receiveShadow = true;
       const cap = new THREE.InstancedMesh(geo.cap, this.mats.cellTop, capacity);
@@ -601,7 +624,7 @@ export class Viewport {
         capacity,
         used: 0,
         entries: [],
-        numberSize: type.form === 'cylinder' ? type.w * 0.55 : Math.min(type.t, type.w) * 0.62,
+        numberSize: type.form === 'cylinder' ? type.w * 0.62 : Math.min(type.t, type.w) * 0.78,
       });
     }
   }
@@ -1055,6 +1078,12 @@ export class Viewport {
     const doc = this.doc!;
     const der = this.der!;
     const enc = doc.enclosure;
+    {
+      const ow = (enc.w + enc.wall * 2) * 2.0;
+      const od = (enc.d + enc.wall * 2) * 2.0;
+      this.groundShadow.scale.set(ow, 1, od);
+      this.groundShadow.visible = true;
+    }
     this.shellGroup.clear();
     this.packRoot.children.forEach(() => undefined);
 

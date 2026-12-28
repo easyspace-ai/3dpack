@@ -25,14 +25,30 @@ export function numberAtlas(): THREE.Texture {
   cv.height = size;
   const ctx = cv.getContext('2d')!;
   ctx.clearRect(0, 0, size, size);
-  ctx.fillStyle = '#0b1524';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = 'bold 40px ui-monospace, SFMono-Regular, Menlo, monospace';
+  // 编号做成"贴纸"：深色圆底 + 细白圈 + 白字。
+  // 之前只有一行深色数字浮在浅色顶盖上，远看像脏点；给个底色对比才立得住。
   for (let i = 0; i < ATLAS_COLS * ATLAS_ROWS; i += 1) {
     const col = i % ATLAS_COLS;
     const row = Math.floor(i / ATLAS_COLS);
-    ctx.fillText(String(i + 1), col * TILE + TILE / 2, row * TILE + TILE / 2);
+    const cx = col * TILE + TILE / 2;
+    const cy = row * TILE + TILE / 2;
+    const r = TILE * 0.42;
+    const g = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.35, r * 0.15, cx, cy, r);
+    g.addColorStop(0, '#16324f');
+    g.addColorStop(1, '#08131f');
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(210,232,255,0.55)';
+    ctx.stroke();
+    ctx.fillStyle = '#f2f8ff';
+    const n = String(i + 1);
+    ctx.font = `bold ${n.length > 2 ? 26 : 32}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(n, cx, cy + 1);
   }
   const tex = new THREE.CanvasTexture(cv);
   tex.flipY = false;
@@ -165,9 +181,10 @@ const NUM_FRAG = /* glsl */ `
   varying vec2 vUv;
   varying float vLit;
   void main() {
-    float a = texture2D(uAtlas, vUv).a;
-    if (a < 0.05) discard;
-    gl_FragColor = vec4(vec3(0.06, 0.09, 0.14) * vLit, a * uOpacity);
+    vec4 c = texture2D(uAtlas, vUv);
+    if (c.a < 0.05) discard;
+    // 直接用图集里的颜色：编号贴纸是深底白字，只取 alpha 会把白字也画成深色
+    gl_FragColor = vec4(c.rgb * mix(0.86, 1.04, vLit), c.a * uOpacity);
   }
 `;
 
