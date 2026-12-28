@@ -95,18 +95,25 @@ def barcode(draw: ImageDraw.ImageDraw, x: int, y: int, w: int, h: int, rng: rand
         cx += bw + gap
 
 
-def label(path: str) -> None:
-    W, H = 1760, 2040  # 对应 173.9 × 201.2 mm
-    base = (28, 74, 176)  # #1c4bb0
+def _tint(color: tuple[int, int, int], k: float) -> tuple[int, int, int]:
+    return tuple(max(0, min(255, int(c * k))) for c in color)
+
+
+def label(path: str, model: str, cap_ah: str, volt: str, weight: str,
+          brand: str, sub: str, color=(28, 74, 176),
+          w_mm: float = 173.9, h_mm: float = 201.2) -> None:
+    """方壳电芯外皮印刷。尺寸按宽面实际毫米数算比例，26 种电芯共用这一套版式。"""
+    W = 1760
+    H = int(round(W * h_mm / w_mm))
     img = vgrad(
         W,
         H,
         [
-            (0.0, (18, 50, 128)),
-            (0.18, (32, 84, 190)),
-            (0.52, (34, 88, 196)),
-            (0.86, (22, 62, 156)),
-            (1.0, (14, 42, 112)),
+            (0.0, _tint(color, 0.62)),
+            (0.18, _tint(color, 1.06)),
+            (0.52, _tint(color, 1.10)),
+            (0.86, _tint(color, 0.86)),
+            (1.0, _tint(color, 0.58)),
         ],
     )
     d = ImageDraw.Draw(img, "RGBA")
@@ -132,11 +139,12 @@ def label(path: str) -> None:
     bx, by, bw, bh = int(W * 0.09), int(H * 0.075), int(W * 0.19), int(W * 0.19)
     f_logo = font(LATIN_BOLD, int(bw * 0.44))
     d.rounded_rectangle([bx, by, bx + bw, by + bh], radius=int(bw * 0.14), fill=(250, 252, 255, 240))
-    d.text((bx + bw / 2, by + bh * 0.5), "EVE", font=f_logo, fill=(22, 60, 146, 255), anchor="mm")
+    f_logo2 = font(LATIN_BOLD, int(bw * 0.42 if len(brand) <= 4 else bw * 0.30))
+    d.text((bx + bw / 2, by + bh * 0.5), brand, font=f_logo2, fill=(22, 60, 146, 255), anchor="mm")
     # 品牌字下面一行小字
     d.text(
         (bx, by + bh + int(H * 0.012)),
-        "ENERGY  ·  POWER  SYSTEM",
+        sub,
         font=font(LATIN_BOOK, int(W * 0.0165)),
         fill=dim,
         anchor="lt",
@@ -144,14 +152,15 @@ def label(path: str) -> None:
 
     # ── 型号 ──
     f_model = font(LATIN_BOLD, int(W * 0.115))
-    d.text((W * 0.09, H * 0.375), "LF280K", font=f_model, fill=white, anchor="ls")
+    f_model2 = font(LATIN_BOLD, int(W * (0.115 if len(model) <= 8 else 0.085)))
+    d.text((W * 0.09, H * 0.375), model, font=f_model2, fill=white, anchor="ls")
 
     # ── 规格 ──
     f_spec = font(LATIN_BOOK, int(W * 0.042))
     lines = [
         ("LiFePO4  Prismatic Cell", 0.437, white),
-        ("3.2 V        280 Ah", 0.497, white),
-        ("5.4 kg        ESS Grade", 0.554, dim),
+        (f"{volt} V        {cap_ah} Ah", 0.497, white),
+        (f"{weight} kg        ESS Grade", 0.554, dim),
     ]
     for txt, yy, col in lines:
         d.text((W * 0.09, H * yy), txt, font=f_spec, fill=col, anchor="ls")
@@ -162,15 +171,19 @@ def label(path: str) -> None:
         fill=(255, 255, 255, 90),
     )
 
-    # ── 二维码 ──
+    # ── 二维码：白底深模块（印在膜上的码是白底深点，直接印在蓝底上会糊成方块） ──
     qr = int(W * 0.21)
-    qr_block(d, int(W * 0.68), int(H * 0.375), qr, random.Random(20241228), (250, 252, 255, 235), (30, 78, 180, 0))
+    qx, qy = int(W * 0.68), int(H * 0.375)
+    pad = int(qr * 0.06)
+    d.rounded_rectangle([qx - pad, qy - pad, qx + qr + pad, qy + qr + pad],
+                        radius=int(qr * 0.06), fill=(248, 250, 255, 238))
+    qr_block(d, qx, qy, qr, random.Random(20241228), (26, 58, 132, 255), (248, 250, 255, 24))
 
     # ── 条码 + 批号 ──
     barcode(d, int(W * 0.09), int(H * 0.66), int(W * 0.34), int(H * 0.085), random.Random(7), (250, 252, 255, 210))
     d.text(
         (W * 0.09, H * 0.765),
-        "P/N  LF280K-3.2V-280Ah",
+        f"P/N  {model}-{volt}V-{cap_ah}Ah",
         font=font(MONO, int(W * 0.0195)),
         fill=dim,
         anchor="lt",
@@ -212,7 +225,8 @@ def brushed_layer(w: int, h: int, rng: random.Random, strength: int = 10) -> Ima
     return layer.filter(ImageFilter.GaussianBlur(0.6))
 
 
-def cap(path: str, hx: float, hy: float, term_y: float) -> None:
+def cap(path: str, hx: float, hy: float, term_y: float,
+        model: str = "LF280K", cap_ah: str = "280", volt: str = "3.2") -> None:
     """顶盖。hx/hy 是盖板半尺寸（mm），term_y 是极柱中心 y（mm）。"""
     W, H = 720, 1760  # 70.3 × 172.7 mm 大致同比例
     rng = random.Random(11)
@@ -240,14 +254,14 @@ def cap(path: str, hx: float, hy: float, term_y: float) -> None:
 
     d.text(
         uv(-30, -75.0),
-        "LF280K",
+        model,
         font=font(MONO, int(W * 0.058)),
         fill=(92, 98, 106, 220),
         anchor="ls",
     )
     d.text(
         uv(-30, -81.5),
-        "3.2V 280Ah  ESS",
+        f"{volt}V {cap_ah}Ah  ESS",
         font=font(MONO, int(W * 0.036)),
         fill=(104, 110, 118, 190),
         anchor="ls",
@@ -266,6 +280,53 @@ def cap(path: str, hx: float, hy: float, term_y: float) -> None:
 
     img.save(path)
     print("cap ->", path, img.size)
+
+
+def wrap(path: str, model: str, cap_ah: str, volt: str, brand: str,
+         d_mm: float = 21.2, h_mm: float = 66.0, color=(28, 74, 176)) -> None:
+    """圆柱电芯的外皮印刷：沿圆周平铺，罐身绕两圈（建模脚本里 uv_cyl=2）。
+
+    布局按"圆周展开图"设计：两段重复的品牌区 + 一段规格区 + 上下收边。
+    """
+    circ = math.pi * d_mm
+    W = 1200
+    H = int(round(W * h_mm / circ))
+    img = vgrad(W, H, [
+        (0.0, _tint(color, 0.55)),
+        (0.10, _tint(color, 0.95)),
+        (0.50, _tint(color, 1.08)),
+        (0.90, _tint(color, 0.92)),
+        (1.0, _tint(color, 0.55)),
+    ])
+    d = ImageDraw.Draw(img, "RGBA")
+    white = (246, 250, 255, 255)
+    dim = (208, 224, 246, 190)
+
+    # 上下收边（卷封带）
+    d.rectangle([0, 0, W, int(H * 0.045)], fill=(10, 22, 54, 200))
+    d.rectangle([0, int(H * 0.955), W, H], fill=(10, 22, 54, 200))
+
+    # 绕两圈 → 画两组
+    for k in range(2):
+        x0 = W * (0.02 + 0.5 * k)
+        f_brand = font(LATIN_BOLD, int(W * 0.045))
+        d.text((x0 + W * 0.03, H * 0.28), brand, font=f_brand, fill=white, anchor="lt")
+        f_model = font(LATIN_BOLD, int(W * 0.058))
+        d.text((x0 + W * 0.03, H * 0.42), model, font=f_model, fill=white, anchor="lt")
+        f_spec = font(LATIN_BOOK, int(W * 0.026))
+        d.text((x0 + W * 0.03, H * 0.56), f"{volt}V  {cap_ah}Ah", font=f_spec, fill=dim, anchor="lt")
+        d.text((x0 + W * 0.03, H * 0.63), "Li-ion  Rechargeable", font=f_spec, fill=dim, anchor="lt")
+        # 一条高光斜带，让罐身在斜光下有反光层次
+        d.polygon([(x0 + W * 0.30, H * 0.10), (x0 + W * 0.38, H * 0.10),
+                   (x0 + W * 0.20, H * 0.90), (x0 + W * 0.12, H * 0.90)],
+                  fill=(255, 255, 255, 16))
+
+    # 极性提示
+    d.text((W * 0.47, H * 0.16), "+", font=font(LATIN_BOLD, int(W * 0.05)),
+           fill=(240, 96, 76, 230), anchor="mm")
+
+    img.save(path)
+    print("wrap ->", path, img.size)
 
 
 if __name__ == "__main__":

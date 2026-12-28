@@ -127,6 +127,8 @@ export function fromProject(text: string): Doc {
   if (!doc.enclosure.ext) doc.enclosure.ext = { enabled: false, side: 'pz', w: 120, d: 150, align: 'corner' };
   // 实体外观是后加的字段：老工程的 shell 里没有 solid，界面会当成「既不是实体也不是透视」
   if (doc.enclosure.shell.solid == null) doc.enclosure.shell.solid = false;
+  // 实体外观的透明度独立存一份：默认 1（完全不透明），老工程没有这个字段
+  if (doc.enclosure.shell.solidOpacity == null) doc.enclosure.shell.solidOpacity = 1;
   for (const p of doc.packs) {
     if (!p.route) p.route = { start: 'back-left', axis: 'row' };
     if (!p.cover) p.cover = { enabled: true, t: 2, vent: { enabled: true, kind: 'circle', d: 40, w: 60, h: 40 } };

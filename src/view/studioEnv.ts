@@ -16,12 +16,28 @@ import * as THREE from 'three';
 export function buildStudioEnv(renderer: THREE.WebGLRenderer): THREE.Texture {
   const scene = new THREE.Scene();
 
-  // 黑屋子：底色偏蓝灰，避免纯黑把暗部吃得死黑
-  const room = new THREE.Mesh(
-    new THREE.BoxGeometry(40, 40, 40),
-    new THREE.MeshBasicMaterial({ color: 0x121821, side: THREE.BackSide }),
+  // 天空：一张垂直渐变的球（天顶很亮、地平线转灰、地面压暗）。
+  // 这一步是质感的关键：金属面上要有大片柔和的灰白高光，只有几块灯板的话，
+  // 面会变成又暗又光的镜子，看起来像塑料。渐变球相当于一只不花钱的柔光箱。
+  const cv = document.createElement('canvas');
+  cv.width = 8;
+  cv.height = 256;
+  const g = cv.getContext('2d')!;
+  const grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0.0, '#f2f7ff');
+  grad.addColorStop(0.38, '#a6b2c2');
+  grad.addColorStop(0.52, '#4b555f');
+  grad.addColorStop(0.75, '#1a1f26');
+  grad.addColorStop(1.0, '#080a0d');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 8, 256);
+  const sky = new THREE.CanvasTexture(cv);
+  sky.colorSpace = THREE.SRGBColorSpace;
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(34, 24, 16),
+    new THREE.MeshBasicMaterial({ map: sky, side: THREE.BackSide }),
   );
-  scene.add(room);
+  scene.add(dome);
 
   // 灯板：MeshBasic 不吃光，颜色可以大于 1，PMREM 的浮点目标能保住这份亮度
   const panel = (w: number, h: number, rgb: [number, number, number], pos: [number, number, number], look: [number, number, number]) => {
@@ -34,17 +50,18 @@ export function buildStudioEnv(renderer: THREE.WebGLRenderer): THREE.Texture {
     scene.add(m);
   };
 
-  // 主柔光箱（右上前方）
-  panel(9, 12, [2.35, 2.45, 2.7], [9, 7, 7], [0, 0, 0]);
+  // 主柔光箱（右上前方）：比原来更大更柔，金属面上是一条长长的亮带而不是一个亮点
+  panel(13, 15, [1.75, 1.85, 2.05], [11, 8, 9], [0, 0, 0]);
   // 暖补光（左后方，略低）
-  panel(8, 9, [1.15, 0.95, 0.78], [-9, 2.5, -6], [0, 0, 0]);
+  panel(10, 11, [0.95, 0.8, 0.66], [-11, 3, -7], [0, 0, 0]);
   // 顶部窄条：给顶面压一条干净的高光带
-  panel(14, 2.2, [2.6, 2.7, 2.9], [0, 12, 0.5], [0, 0, 0]);
+  panel(16, 2.6, [2.2, 2.3, 2.5], [0, 14, 0.5], [0, 0, 0]);
   // 后方冷蓝轮廓灯
-  panel(2.2, 9, [0.35, 0.62, 1.2], [0, 4, -12], [0, 0, 0]);
+  panel(2.4, 10, [0.32, 0.58, 1.15], [0, 5, -13], [0, 0, 0]);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const env = pmrem.fromScene(scene, 0.02).texture;
+  // sigma 调大：环境越模糊，金属上的反射越像磨过的，而不是镜子
+  const env = pmrem.fromScene(scene, 0.05).texture;
   pmrem.dispose();
   scene.traverse((o) => {
     const m = o as THREE.Mesh;

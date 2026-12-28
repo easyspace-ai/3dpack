@@ -381,13 +381,15 @@ export function RightPanel(props: {
         ) : null}
         <Toggle label="箱体外壳" checked={doc.enclosure.shell.enabled} onChange={(v) => st.setShell({ enabled: v })} />
         <Num label="壳厚" value={doc.enclosure.shell.t} min={0.5} max={10} step={0.5} unit="mm" onChange={(v) => st.setShell({ t: v })} />
+        {/* 透视和实体各存一份透明度：实体的那份默认 100%，调低就是「半透明钣金」，
+            外观件（边梁/筋/螺栓）还在，但能隔着板看到里面的电芯 */}
         <Slide
-          label="壳体透明度"
-          value={doc.enclosure.shell.opacity}
-          min={0.03}
-          max={0.85}
+          label={doc.enclosure.shell.solid ? '实体透明度' : '透视透明度'}
+          value={doc.enclosure.shell.solid ? (doc.enclosure.shell.solidOpacity ?? 1) : doc.enclosure.shell.opacity}
+          min={doc.enclosure.shell.solid ? 0.1 : 0.03}
+          max={doc.enclosure.shell.solid ? 1 : 0.85}
           fmt={(v) => `${Math.round(v * 100)}%`}
-          onChange={(v) => st.setShell({ opacity: v })}
+          onChange={(v) => st.setShell(doc.enclosure.shell.solid ? { solidOpacity: v } : { opacity: v })}
         />
       </Section>
 

@@ -168,7 +168,7 @@ export interface Enclosure {
   wall: number;
   clearance: { left: number; right: number; bottom: number; top: number; front: number; back: number };
   visible: boolean;
-  shell: { enabled: boolean; t: number; opacity: number; /** 实体钣金外观：不透明、写深度，用来从任意角度（尤其底部）看真实外形 */ solid?: boolean };
+  shell: { enabled: boolean; t: number; opacity: number; /** 实体钣金外观：不透明、写深度，用来从任意角度（尤其底部）看真实外形 */ solid?: boolean; /** 实体外观自己的透明度：1=完全不透明，调低可以隔着钣金看内部 */ solidOpacity?: number };
   cutouts: Cutout[];
   parts: Part[];
   /** 折弯参数：内半径 r、K 因子（0.33~0.5，碳钢常用 0.42） */

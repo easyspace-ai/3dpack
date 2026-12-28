@@ -375,13 +375,16 @@ export function Workstation(props: {
               <button type="button" className="btn" onClick={() => { st.growToGap(gapMm); props.onToast(`箱体按 ${gapMm} mm 间距外扩`); }}>按间距扩箱</button>
             </div>
             <label className="ws-slide">
-              <span>外壳透明度</span>
+              <span>{doc.enclosure.shell.solid ? '实体透明度' : '外壳透明度'}</span>
               <input
-                type="range" min={0} max={1} step={0.01}
-                value={doc.enclosure.shell.opacity}
-                onChange={(e) => st.setShell({ opacity: Number(e.target.value) })}
+                type="range"
+                min={doc.enclosure.shell.solid ? 0.1 : 0}
+                max={1}
+                step={0.01}
+                value={doc.enclosure.shell.solid ? (doc.enclosure.shell.solidOpacity ?? 1) : doc.enclosure.shell.opacity}
+                onChange={(e) => st.setShell(doc.enclosure.shell.solid ? { solidOpacity: Number(e.target.value) } : { opacity: Number(e.target.value) })}
               />
-              <b>{Math.round(doc.enclosure.shell.opacity * 100)}%</b>
+              <b>{Math.round((doc.enclosure.shell.solid ? (doc.enclosure.shell.solidOpacity ?? 1) : doc.enclosure.shell.opacity) * 100)}%</b>
             </label>
             <label className="ws-slide">
               <span>剖切</span>

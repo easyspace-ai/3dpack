@@ -7,6 +7,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Doc, Pack, PanelKey, PoleRef, Vec3 } from '../doc/types';
 import type { Derived, PackDerived } from '../doc/derive';
 import { cellBodyMaterials } from '../geo/cellWrap';
+import { cellAssetFor, ensureCellAsset } from '../geo/cellAsset';
 import { capMaterials } from '../geo/materials';
 import { bakeFloorAO, gapShadowPlate } from '../geo/ao';
 import { createMaterials, C, type Mats } from '../geo/materials';
@@ -20,6 +21,7 @@ import { snapPanelUV, snapLabel } from '../domain/snap';
 import { mergeAll, plateWithHoles } from '../geo/box';
 import { PART_SPECS } from '../domain/parts';
 import { buildPartLook } from './partLook';
+import { buildAppearance } from '../geo/appearance';
 import { cellFootprint, numberLift, numberShiftZ, pitch, termHalf } from '../domain/layout';
 
 export type GizmoDir = 'x+' | 'x-' | 'z+' | 'z-' | 'y+';
@@ -78,7 +80,10 @@ export class Viewport {
   private controls: OrbitControls;
   private mats: Mats;
   private shellSolid = false;
+  /** 箱体外观件（边梁/立柱/筋/螺栓/网孔/铭牌），只在实体外观下显示 */
+  private appGroup: THREE.Group | null = null;
   private shellOpacity = -1;
+  private shellSolidOpacity = -1;
   private container: HTMLElement;
   private hooks: ViewportHooks;
 
@@ -205,6 +210,8 @@ export class Viewport {
   constructor(container: HTMLElement, hooks: ViewportHooks) {
     this.container = container;
     this.hooks = hooks;
+    // 调试用：控制台里 __vp 能直接摸到场景（截图排查、临时改状态用）
+    (window as any).__vp = this;
     this.mats = createMaterials();
     this.mats.clip.push(this.clipPlane);
 
@@ -314,14 +321,14 @@ export class Viewport {
     bg.setRGB(bg.r * 4.25, bg.g * 3.42, bg.b * 3.04);
     this.scene.background = bg;
     if (this.scene.fog) this.scene.fog.color.copy(bg);
-    this.renderer.toneMappingExposure = 0.82;
+    this.renderer.toneMappingExposure = 0.88;
   }
 
   // ───────────────────────── 环境 ─────────────────────────
   private setupEnvironment(): void {
     this.scene.environment = buildStudioEnv(this.renderer);
     // 自研棚灯已经分好主/补/轮廓三块，全强度吃进去才有金属感（RoomEnvironment 时代是 0.55）
-    this.scene.environmentIntensity = 0.82;
+    this.scene.environmentIntensity = 0.95;
 
     this.refGroup.add(this.refBase);
     this.scene.add(this.refGroup);
@@ -331,9 +338,9 @@ export class Viewport {
     this.scene.add(this.dimGroup);
     this.scene.add(this.guideGroup);
 
-    this.scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x0d1520, 0.18));
+    this.scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x0d1520, 0.24));
 
-    const key = new THREE.DirectionalLight(0xffffff, 1.32);
+    const key = new THREE.DirectionalLight(0xffffff, 1.68);
     key.position.set(620, 1250, 300);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
@@ -347,15 +354,15 @@ export class Viewport {
     // normalBias 沿法线把采样点顶开 2mm，顶面才干净。
     key.shadow.bias = -0.0004;
     key.shadow.normalBias = 2;
-    key.shadow.radius = 2;
+    key.shadow.radius = 3.2;
     this.scene.add(key);
 
-    const fill = new THREE.DirectionalLight(0x9fc6ff, 0.28);
+    const fill = new THREE.DirectionalLight(0x9fc6ff, 0.42);
     fill.position.set(-600, 420, -700);
     this.scene.add(fill);
 
     // 底部补光：转到箱体下方看底面时，只有顶光会让钣金底面糊成一片黑
-    const under = new THREE.DirectionalLight(0x8fb8ff, 0.5);
+    const under = new THREE.DirectionalLight(0x8fb8ff, 0.52);
     under.position.set(160, -900, 420);
     this.scene.add(under);
 
@@ -557,21 +564,67 @@ export class Viewport {
    * 实体模式必须打开 depthWrite 并把面改成单面，否则半透明外壳不写深度，
    * 内部电芯会穿过壳面画到前面来。
    */
+  /**
+   * 实体外观下要收起来的东西：内部线缆的走线点会爬到电芯顶面之上（合箱时其实压在盖板下面），
+   * 不收就能看到"电缆长在箱盖外面"。重建之后也要再压一次，否则新建出来的 mesh 又是 visible。
+   */
+  private applySolidOcclusion(): void {
+    // 只在"合箱状态"下收：一旦开始抬盖（装配动画/爆开滑杆），内部件就该露出来。
+    // 实体外观就算把透明度调低，这些爬过盖板的线缆也不放出来——它们本来就不该在盖板上方，
+    // 半透明状态下露出来会像"电缆趴在箱盖上"
+    const solid = this.shellSolid && this.explode <= 0.001;
+    // 比箱盖还高的内部件（线缆走线点、端子、铜排上引段）在实体外观里会从盖板缝里穿出来，
+    // 按各自包络盒的高度统一收掉；盖板底下的电芯照旧留着，抬盖时还能看到。
+    const topY = (this.doc?.enclosure.h ?? 0) - 1.5;
+    this.packRoot.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh && !(o as any).isLineSegments) return;
+      if (!solid) {
+        o.visible = true;
+        return;
+      }
+      const geo = (mesh as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+      if (!geo) {
+        o.visible = false;
+        return;
+      }
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const bb = geo.boundingBox!;
+      const yTop = bb.max.y + o.position.y;
+      o.visible = yTop <= topY;
+    });
+  }
+
   private applyShellStyle(): void {
     const sh = this.doc?.enclosure.shell;
     if (!sh) return;
-    const solid = !!sh.solid;
-    if (this.shellSolid === solid && this.shellOpacity === sh.opacity) return;
+    // ?shell=solid 可以直接看外观（截图、发同事看效果用），不改工程数据
+    const solid = !!sh.solid || new URLSearchParams(window.location.search).get('shell') === 'solid';
+    // 实体外观有自己的透明度：默认 1（完全不透明）；调低就变成"半透明钣金"，
+    // 既不丢边梁/筋/螺栓这些外观件，又能隔着板看到电芯
+    const solidAlpha = Math.max(0.1, Math.min(1, sh.solidOpacity ?? 1));
+    if (this.shellSolid === solid && this.shellOpacity === sh.opacity && this.shellSolidOpacity === solidAlpha) return;
     this.shellSolid = solid;
     this.shellOpacity = sh.opacity;
+    this.shellSolidOpacity = solidAlpha;
+    if (this.appGroup) this.appGroup.visible = solid;
+    this.applySolidOcclusion();
     const m = this.mats.shell;
-    m.transparent = !solid;
-    m.opacity = solid ? 1 : sh.opacity;
-    m.depthWrite = solid;
-    m.side = solid ? THREE.FrontSide : THREE.DoubleSide;
-    m.color.setHex(solid ? 0x93a0ae : C.shell);
-    m.metalness = solid ? 0.72 : 0.55;
-    m.roughness = solid ? 0.3 : 0.36;
+    const alpha = solid ? solidAlpha : sh.opacity;
+    // 只要不是完全不透明就得走透明通道，且不能写深度；实体外观在 alpha=1 时才单面 + 写深度
+    const opaque = solid && alpha >= 0.999;
+    m.transparent = !opaque;
+    m.opacity = alpha;
+    m.depthWrite = opaque;
+    m.side = opaque ? THREE.FrontSide : THREE.DoubleSide;
+    // 实体外观按"阳极氧化铝"调：颜色抬到能反射出灰白高光，粗糙度升一点让高光变宽，
+    // 再压一层清漆（clearcoat）给边缘留一道薄亮边。之前 0x93a0ae + 0.3 太黑太镜面，
+    // 面上一片死黑只剩一条硬光，看着像塑料。
+    m.color.setHex(solid ? 0x8f99a5 : C.shell);
+    m.metalness = solid ? 0.62 : 0.55;
+    m.roughness = solid ? 0.44 : 0.36;
+    m.clearcoat = solid ? 0.45 : 0;
+    m.clearcoatRoughness = solid ? 0.42 : 0.3;
     m.needsUpdate = true;
     // 实体外观下，亮钣金上的深色描边比浅灰描边清楚得多
     this.mats.edge.color.setHex(solid ? 0x26323f : 0x3a4a5e);
@@ -588,6 +641,13 @@ export class Viewport {
     this.applyDims();
   }
 
+  /** 资产异步加载完成时调用：把已有的实例集重建一遍换成实体几何 */
+  refreshCellAssets(): void {
+    if (!this.der) return;
+    this.rebuildSets(this.der, true);
+    this.rebuildInstances();
+  }
+
   setDoc(doc: Doc, der: Derived): void {
     this.doc = doc;
     this.der = der;
@@ -598,6 +658,8 @@ export class Viewport {
     this.rebuildSelection();
     this.rebuildWireMark();
     this.rebuildIssues();
+    // 重建会把新 mesh 的 visible 打回 true，这里按当前外壳样式再收一遍
+    this.applySolidOcclusion();
     this.updateClip();
   }
 
@@ -617,7 +679,7 @@ export class Viewport {
   }
 
   /** 每种电芯型号一套实例化网格（支持不同包用不同型号） */
-  private rebuildSets(der: Derived): void {
+  private rebuildSets(der: Derived, force = false): void {
     const need = new Map<string, PackDerived>();
     der.packs.forEach((p) => { if (!need.has(p.type.id)) need.set(p.type.id, p); });
     for (const id of [...this.sets.keys()]) {
@@ -638,7 +700,7 @@ export class Viewport {
       const type = p.type;
       const sig = cellSig(type);
       const old = this.sets.get(id);
-      if (old && old.typeId === id && old.sig === sig) continue;
+      if (!force && old && old.typeId === id && old.sig === sig) continue;
       if (old) {
         old.geo.body.dispose();
         old.geo.cap.dispose();
@@ -649,13 +711,30 @@ export class Viewport {
       }
       const capacity = Math.max(32, der.packs.filter((x) => x.type.id === id).reduce((s, x) => s + x.pack.cells.length, 0) + CELL_EXTRA);
       const geo = buildCellGeometry(type);
-      const body = new THREE.InstancedMesh(geo.body, cellBodyMaterials(type, this.mats), capacity);
+      // 可选：?cell=glb 时用 Blender 建好的实体资产（几何+材质都来自 glb），
+      // 拿不到就退回上面的程序化几何，不影响默认行为。
+      // ?cell=glb：按型号 id 懒加载 Blender 资产；第一次还没到位时先画程序化几何，
+      // 资产到了回调这里强制重建一次，画面无缝换成实体模型。
+      const asset = cellAssetFor(type.id) ?? ensureCellAsset(type.id, () => this.refreshCellAssets());
+      const body = new THREE.InstancedMesh(
+        asset ? asset.body.geometry : geo.body,
+        asset ? asset.body.material : cellBodyMaterials(type, this.mats),
+        capacity,
+      );
       body.castShadow = true;
       body.receiveShadow = true;
-      const cap = new THREE.InstancedMesh(geo.cap, capMaterials(type, this.mats), capacity);
+      const cap = new THREE.InstancedMesh(
+        asset ? asset.cap.geometry : geo.cap,
+        asset ? asset.cap.material : capMaterials(type, this.mats),
+        capacity,
+      );
       cap.castShadow = true;
       cap.receiveShadow = true;
-      const poles = new THREE.InstancedMesh(geo.poles, this.mats.pole, capacity);
+      const poles = new THREE.InstancedMesh(
+        asset ? asset.poles.geometry : geo.poles,
+        asset ? asset.poles.material : this.mats.pole,
+        capacity,
+      );
       poles.castShadow = true;
       const nums = createNumberMesh(capacity);
       // 端子拾取体（不可见）
@@ -720,7 +799,13 @@ export class Viewport {
     return new THREE.Matrix4().compose(new THREE.Vector3(px, py, pz), q, new THREE.Vector3(1, 1, 1));
   }
 
+  /** 每次重建完电芯/线缆都要按当前外壳样式把内部线缆收一遍 */
   private rebuildInstances(): void {
+    this.rebuildInstancesInner();
+    this.applySolidOcclusion();
+  }
+
+  private rebuildInstancesInner(): void {
     const doc = this.doc!;
     const der = this.der!;
     for (const s of this.sets.values()) {
@@ -1247,6 +1332,8 @@ export class Viewport {
         const mesh = new THREE.Mesh(geo, cb.plus ? this.mats.cablePlus : this.mats.cableMinus);
         mesh.castShadow = true;
         mesh.userData.partName = '线缆';
+        // 实体外观时这些线其实压在盖板下面，不能被看到（走线点会爬到箱顶之上）
+        mesh.visible = !this.shellSolid;
         g.add(mesh);
       }
 
@@ -1268,6 +1355,7 @@ export class Viewport {
             new THREE.LineBasicMaterial({ color: 0xf5c451, transparent: true, opacity: 0.92 }),
           );
           bline.renderOrder = 996;
+          bline.visible = !this.shellSolid;
           g.add(bline);
         }
       }
@@ -1526,6 +1614,18 @@ export class Viewport {
       const wire = new THREE.LineSegments(new THREE.EdgesGeometry(shellGeo, 35), this.mats.edge);
       wire.position.y = liftY;
       this.shellGroup.add(wire);
+
+      // 外观件：纯展示，加在壳子外面给高光留"台阶"，实体外观时才露出来
+      const elec = this.der?.elec;
+      const app = buildAppearance(enc, Math.max(0.8, enc.shell.t), {
+        volts: elec?.voltage ?? 0,
+        ah: elec?.capacityAh ?? 0,
+        sp: elec && elec.series > 0 ? `${elec.series}S${elec.parallel}P` : '—',
+      });
+      app.position.y = liftY;
+      app.visible = this.shellSolid;
+      this.appGroup = app;
+      this.shellGroup.add(app);
     }
 
     this.rebuildDims();
@@ -3187,6 +3287,9 @@ export class Viewport {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
     this.watchPerf();
+    // 实体外观下每帧压一次"穿出盖板"的内部件：包络盒有缓存，几十次比较的开销可以忽略，
+    // 好处是不用去追十几个建网格的地方（异步贴图加载、重建、装配动画都会把 visible 打回 true）。
+    if (this.shellSolid) this.applySolidOcclusion();
     if (this.tween) {
       this.tween.t = Math.min(1, this.tween.t + 0.06);
       const e = 1 - Math.pow(1 - this.tween.t, 3);

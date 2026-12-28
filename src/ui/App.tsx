@@ -1293,6 +1293,31 @@ export function App(): React.ReactElement {
           ))}
           <button type="button" className="tb fit" title="缩放到适合（F）" onClick={() => vpRef.current?.fitView()}>适配</button>
         </div>
+        {/* 箱体显示：透视 / 实体 两个状态，一键切换（以前只在快捷浮窗的三态循环里，不好找） */}
+        <div className="seg shell-seg" role="group" aria-label="箱体显示">
+          <button
+            type="button"
+            className={`tb${doc.enclosure.visible && !doc.enclosure.shell.solid ? ' on' : ''}`}
+            title="透视：箱壁半透明，能看到里面的电芯排布"
+            onClick={() => {
+              useStore.getState().commit((d) => {
+                d.enclosure.visible = true;
+                d.enclosure.shell.solid = false;
+              }, '箱体回透视');
+            }}
+          >透视</button>
+          <button
+            type="button"
+            className={`tb${doc.enclosure.visible && doc.enclosure.shell.solid ? ' on' : ''}`}
+            title="实体：不透明钣金外观（边梁/立柱/加强筋/螺栓/散热网孔/铭牌）"
+            onClick={() => {
+              useStore.getState().commit((d) => {
+                d.enclosure.visible = true;
+                d.enclosure.shell.solid = true;
+              }, '箱体切实体');
+            }}
+          >实体</button>
+        </div>
         <div className="tb-group plain undo-group">
           <button type="button" className="ti" title="撤销（Ctrl+Z）" disabled={past === 0} onClick={undo}>↶</button>
           <button type="button" className="ti" title="重做（Ctrl+Shift+Z）" disabled={future === 0} onClick={redo}>↷</button>

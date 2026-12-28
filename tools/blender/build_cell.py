@@ -39,6 +39,14 @@ TERM_A = 30.0   # 极柱 x 向尺寸
 TERM_B = 20.0   # 极柱 y 向尺寸
 TERM_GAP = 86.95
 
+# 批量出图时这些会被逐个型号覆盖
+LABEL_TEX = "label_lf280k.png"   # 方壳外皮印刷
+CAP_TEX = "cap_lf280k.png"       # 顶盖激光打标
+WRAP_TEX = ""                    # 圆柱罐身印刷（空=退回方壳那张）
+
+CYL_D = 21.2    # 圆柱直径
+CYL_H = 70.0    # 圆柱高度
+
 
 # ────────────────────────────────────────────────────────────
 # 网格构造
@@ -74,6 +82,7 @@ class Builder:
         self.uvs: list[list[tuple[float, float]]] = []
         self.mats: list[str] = []
         self.bbox = (hx, hy, z0, z1)  # 盒式投影用的三维范围
+        self.uv_cyl: float | None = None  # 非空则侧面改用柱面 UV（值=绕一圈重复次数）
 
     def mat(self, name: str) -> int:
         if name in self.mats:
@@ -85,6 +94,10 @@ class Builder:
         hx, hy, z0, z1 = self.bbox
         x, y, z = p
         ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        if self.uv_cyl and az < 0.9:
+            # 圆柱罐身：u 走方位角（绕圈可重复），v 走高度。接缝放在 -X（背对相机）
+            frac = math.atan2(y, x) / (2 * math.pi) + 0.5 + 0.14  # 0.14：把接缝转到背面
+            return (frac * self.uv_cyl, (z - z0) / max(1e-6, (z1 - z0)))
         if az >= ax and az >= ay:            # 上下面：俯视投影
             u = (x + hx) / (2 * hx)
             v = (y + hy) / (2 * hy)
@@ -230,12 +243,12 @@ def material(name: str) -> bpy.types.Material:
     if name in _mat_cache:
         return _mat_cache[name]
     spec = {
-        "film_label":   dict(base=(0.62, 0.68, 0.82, 1), metal=0.0, rough=0.34, coat=0.55, tex="label_lf280k.png"),
+        "film_label":   dict(base=(0.62, 0.68, 0.82, 1), metal=0.0, rough=0.34, coat=0.55, tex=LABEL_TEX),
         "film_plain":   dict(base=(0.075, 0.16, 0.46, 1), metal=0.0, rough=0.36, coat=0.5),
         "alu_case":     dict(base=(0.72, 0.74, 0.77, 1), metal=0.96, rough=0.30),
-        "alu_cap":      dict(base=(0.74, 0.76, 0.79, 1), metal=0.92, rough=0.34, tex="cap_lf280k.png"),
+        "alu_cap":      dict(base=(0.74, 0.76, 0.79, 1), metal=0.92, rough=0.34, tex=CAP_TEX),
         "alu_cap_side": dict(base=(0.70, 0.72, 0.75, 1), metal=0.92, rough=0.36),
-        "weld":         dict(base=(0.66, 0.68, 0.71, 1), metal=1.0, rough=0.44),
+        "weld":         dict(base=(0.70, 0.72, 0.75, 1), metal=0.9, rough=0.38),
         "nickel":       dict(base=(0.84, 0.86, 0.89, 1), metal=1.0, rough=0.17),
         "insul_red":    dict(base=(0.55, 0.09, 0.06, 1), metal=0.0, rough=0.52),
         "insul_neg":    dict(base=(0.035, 0.045, 0.06, 1), metal=0.0, rough=0.52),
@@ -348,28 +361,29 @@ def build_prism(coll) -> dict[str, bpy.types.Object]:
             rounded_rect(14.9, 9.9, 2.8, 5),
             H, H + 1.0, p.mat(ring_mat),
         )
-        # 法兰 → 极柱本体
-        p.box(0.0, y, 15.0, 10.0, H + 0.2, H + 2.7, p.mat("nickel"), ch=0.6, segs=4, top=True)
-        p.box(0.0, y, 13.2, 8.2, H + 2.7, H + 5.4, p.mat("nickel"), ch=0.55, segs=4, top=True)
+        # 法兰 → 极柱本体（层高收紧，不然像叠罗汉）
+        p.box(0.0, y, 15.0, 10.0, H + 0.2, H + 2.2, p.mat("nickel"), ch=0.55, segs=4, top=True)
+        p.box(0.0, y, 13.2, 8.2, H + 2.2, H + 4.6, p.mat("nickel"), ch=0.5, segs=4, top=True)
         # 顶端螺栓座：凸起环 + 中间凹下去的孔
         p.band(
             [(x, y + yy) for x, yy in rounded_rect(13.2, 8.2, 2.8, 4)],
             [(x, y + yy) for x, yy in rounded_rect(9.4, 4.6, 1.6, 4)],
-            H + 5.4, H + 5.95, p.mat("nickel"),
+            H + 4.6, H + 4.95, p.mat("nickel"),
         )
-        p.box(0.0, y, 9.4, 4.6, H + 5.0, H + 5.5, p.mat("hole_dark"), ch=0.2, segs=3, top=True)
-        p.cylinder(0.0, y, 3.1, H + 5.45, H + 5.52, p.mat("hole_dark"), segs=18, side=False)
+        p.box(0.0, y, 9.4, 4.6, H + 4.2, H + 4.6, p.mat("hole_dark"), ch=0.2, segs=3, top=True)
+        p.cylinder(0.0, y, 3.1, H + 4.56, H + 4.62, p.mat("hole_dark"), segs=18, side=False)
     poles = p.build(coll)
     return {"body": body, "cap": cap, "poles": poles}
 
 
 def build_cylinder(coll) -> dict[str, bpy.types.Object]:
     """21700 圆柱：卷边收口 + 三瓣防爆刻线 + 正极凸台。"""
-    d, h = 21.2, 70.0
+    d, h = CYL_D, CYL_H
     r = d / 2
     z_cap = h - 2.6
 
     b = Builder("body", r, r, 0.0, z_cap)
+    b.uv_cyl = 2.0  # 柱面 UV：外皮印刷绕罐身重复两圈
     b.stack(
         [  # 底部卷边 → 罐身 → 顶部收口
             (0.0, _circle(r - 1.2, 40)),
@@ -393,11 +407,11 @@ def build_cylinder(coll) -> dict[str, bpy.types.Object]:
         lambda n: c.mat("alu_cap") if n.z > 0.9 else c.mat("alu_cap_side"),
         top=True,
     )
-    # 三瓣刻线（防爆阀）
+    # 三瓣防爆刻线：压在顶面下的细暗槽（凸起的亮条会看成零件，改成凹槽才像刻线）
     for k in range(3):
         a = math.radians(90 + 120 * k)
-        c.box(math.cos(a) * r * 0.42, math.sin(a) * r * 0.42, 3.6, 0.7, h - 0.1, h + 0.28,
-              c.mat("weld"), ch=0.22, segs=2, top=True)
+        c.box(math.cos(a) * r * 0.46, math.sin(a) * r * 0.46, 2.4, 0.26, h - 0.12, h + 0.01,
+              c.mat("hole_dark"), ch=0.06, segs=2, top=True)
     cap = c.build(coll)
 
     p = Builder("poles", r, r, h - 0.5, h + 3.0)
@@ -416,22 +430,74 @@ def _circle(r: float, segs: int) -> list[tuple[float, float]]:
 # 渲染
 # ────────────────────────────────────────────────────────────
 def setup_world(dark=0.012):
+    """梯度天穹：下方接近全黑、上方抬起一点亮，金属才有东西可以反射。
+    纯色环境会让镀镍件看起来像一块塑料；渐变天穹能给出地平线附近的一条"亮带"，
+    这就是产品图里金属边角发亮的原因。"""
     w = bpy.data.worlds.new("studio")
     bpy.context.scene.world = w
     w.use_nodes = True
-    bg = w.node_tree.nodes["Background"]
-    bg.inputs[0].default_value = (dark * 0.5, dark * 0.6, dark * 1.0, 1)
-    bg.inputs[1].default_value = 1.0
+    nt = w.node_tree
+    for n in list(nt.nodes):
+        if n.type == "BACKGROUND":
+            nt.nodes.remove(n)
+    out = [n for n in nt.nodes if n.type == "OUTPUT_WORLD"][0]
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    bg = nt.nodes.new("ShaderNodeBackground")
+    nt.links.new(tc.outputs["Generated"], sep.inputs["Vector"])
+    nt.links.new(sep.outputs["Z"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])
+    nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+    r = ramp.color_ramp
+    r.elements[0].position = 0.42
+    r.elements[0].color = (dark * 0.8, dark * 0.9, dark * 1.4, 1)
+    r.elements[1].position = 0.72
+    r.elements[1].color = (0.10, 0.11, 0.13, 1)
+    e3 = r.elements.new(0.95)
+    e3.color = (0.22, 0.24, 0.27, 1)
+    bg.inputs["Strength"].default_value = 1.0
 
 
-def add_area(name, loc, size, power, rot=(0, 0, 0), color=(1, 1, 1)):
-    d = bpy.data.lights.new(name, "AREA")
-    d.size = size
-    d.energy = power
+def add_sun(name, direction, energy, angle_deg=6.0, color=(1, 1, 1)):
+    """方向光。这个 Blender 版本的 point/area 灯在后台渲染里不贡献能量，
+    实测只有 SUN 可靠，所以整台灯都按方向光搭（角度给大就是软光）。"""
+    d = bpy.data.lights.new(name, "SUN")
+    d.energy = energy
+    d.angle = math.radians(angle_deg)
     d.color = color
     ob = bpy.data.objects.new(name, d)
+    bpy.context.scene.collection.objects.link(ob)
+    # SUN 只认朝向：-Z 指向光传播方向
+    ob.rotation_mode = "QUATERNION"
+    ob.rotation_quaternion = Vector((0, 0, -1)).rotation_difference(
+        -Vector(direction).normalized())
+    return ob
+
+
+def add_card(name, loc, size, power, rot=(0, 0, 0)):
+    """发光板：给金属提供可反射的亮块（太阳光本身不可见）。"""
+    me = bpy.data.meshes.new(name)
+    h = size / 2
+    me.from_pydata([(-h, -h, 0), (h, -h, 0), (h, h, 0), (-h, h, 0)], [], [(0, 1, 2, 3)])
+    me.update()
+    ob = bpy.data.objects.new(name, me)
     ob.location = loc
     ob.rotation_euler = rot
+    # 灯板只用来反射和照明，不能出现在画面里（不然左边会糊一块白方块）
+    ob.visible_camera = False
+    mat = bpy.data.materials.new(name + "_emit")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    for n in list(nt.nodes):
+        if n.type == "BSDF_PRINCIPLED":
+            nt.nodes.remove(n)
+    out = [n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"][0]
+    e = nt.nodes.new("ShaderNodeEmission")
+    e.inputs[0].default_value = (1, 1, 1, 1)
+    e.inputs[1].default_value = power
+    nt.links.new(e.outputs[0], out.inputs[0])
+    me.materials.append(mat)
     bpy.context.scene.collection.objects.link(ob)
     return ob
 
@@ -471,13 +537,13 @@ def setup_render(res=(1500, 1120), samples=96):
     target = bpy.data.objects.new("target", None)
     bpy.context.scene.collection.objects.link(target)
 
-    add_area("key", (620, -700, 900), 460, 2600, color=(1.0, 0.98, 0.94))
-    add_area("fill", (-760, -420, 380), 700, 620, color=(0.86, 0.92, 1.0))
-    add_area("rim", (-320, 760, 720), 380, 1500, color=(0.90, 0.95, 1.0))
-    add_area("top", (120, 120, 1250), 520, 900)
-    for ob in bpy.context.scene.objects:
-        if ob.type == "LIGHT":
-            aim(ob, target)
+    # 主光偏正面偏上，次光补左侧，轮廓光从背后擦边缘
+    add_sun("key", (0.62, -0.72, -0.62), 3.4, angle_deg=9.0, color=(1.0, 0.98, 0.94))
+    add_sun("fill", (-0.75, -0.45, -0.35), 1.1, angle_deg=26.0, color=(0.80, 0.88, 1.0))
+    add_sun("rim", (-0.35, 0.80, -0.45), 2.6, angle_deg=4.0, color=(0.88, 0.94, 1.0))
+    # 顶上一块柔光板 + 侧一块窄条，给铝盖和膜面留出可反射的亮面
+    add_card("card_top", (0, -60, 620), 420, 12.0)
+    add_card("card_side", (-520, -260, 260), 300, 9.0, rot=(math.radians(70), 0, math.radians(60)))
 
     cam_data = bpy.data.cameras.new("cam")
     cam = bpy.data.objects.new("cam", cam_data)
@@ -502,6 +568,56 @@ def render_to(path, cam, target, cam_dir, dist, focus_z, lens=90):
 
 
 # ────────────────────────────────────────────────────────────
+def _export(objs: dict, out: str) -> int:
+    out = os.path.abspath(out)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    for o in bpy.context.scene.objects:
+        o.select_set(o.name in objs)
+    bpy.context.view_layer.objects.active = objs["body"]
+    bpy.ops.export_scene.gltf(
+        filepath=out,
+        export_format="GLB",
+        use_selection=True,
+        export_apply=True,
+        export_yup=True,
+        export_materials="EXPORT",
+        export_image_format="AUTO",
+    )
+    kb = os.path.getsize(out) // 1024
+    print("[glb]", out, kb, "KB")
+    return kb
+
+
+def build_one(spec: dict) -> dict:
+    """按一份型号参数建一颗电芯并导出。spec 来自 tools/blender 的批量清单。"""
+    global T, W, H, R_CORNER, TERM_A, TERM_B, TERM_GAP
+    global CYL_D, CYL_H, LABEL_TEX, CAP_TEX
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    _mat_cache.clear()
+
+    form = spec.get("form", "prism")
+    T = float(spec.get("t", T))
+    W = float(spec.get("w", W))
+    H = float(spec.get("h", H))
+    R_CORNER = float(spec.get("rc", R_CORNER))
+    TERM_A = float(spec.get("term_a", TERM_A))
+    TERM_B = float(spec.get("term_b", TERM_B))
+    TERM_GAP = float(spec.get("term_gap", TERM_GAP))
+    CYL_D = float(spec.get("t", CYL_D))
+    CYL_H = float(spec.get("h", CYL_H))
+    LABEL_TEX = spec.get("wrap") or spec.get("label") or LABEL_TEX
+    CAP_TEX = spec.get("cap") or CAP_TEX
+
+    coll = bpy.context.scene.collection
+    objs = build_prism(coll) if form == "prism" else build_cylinder(coll)
+    faces = sum(len(o.data.polygons) for o in objs.values())
+    verts = sum(len(o.data.vertices) for o in objs.values())
+    kb = _export(objs, spec["out"])
+    print(f"[stats] {spec.get('id', '?')} verts={verts} faces={faces}")
+    return {"id": spec.get("id", "?"), "verts": verts, "faces": faces, "kb": kb}
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
@@ -509,32 +625,52 @@ def main():
     ap.add_argument("--out", default="public/models/cell-prism-lf280k.glb")
     ap.add_argument("--render", default="")
     ap.add_argument("--no-export", action="store_true")
+    ap.add_argument("--t", type=float, default=None, help="厚度 x（圆柱为直径）")
+    ap.add_argument("--w", type=float, default=None, help="宽度 y")
+    ap.add_argument("--h", type=float, default=None, help="高度 z")
+    ap.add_argument("--rc", type=float, default=None, help="立边圆角")
+    ap.add_argument("--term-a", type=float, default=None)
+    ap.add_argument("--term-b", type=float, default=None)
+    ap.add_argument("--term-gap", type=float, default=None)
+    ap.add_argument("--label", default="", help="外皮印刷贴图文件名（tex/ 下）")
+    ap.add_argument("--cap", default="", help="顶盖打标贴图文件名（tex/ 下）")
+    ap.add_argument("--batch", default="", help="批量清单 json：[{id,form,t,w,h,out,...}]")
+    ap.add_argument("--manifest", default="", help="批量结果写到这个 json")
     args = ap.parse_args(argv)
 
-    # 空场景
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    coll = bpy.context.scene.collection
-    objs = build_prism(coll) if args.form == "prism" else build_cylinder(coll)
+    if args.batch:
+        import json
+        with open(args.batch, encoding="utf-8") as f:
+            specs = json.load(f)
+        done = [build_one(sp) for sp in specs]
+        if args.manifest:
+            with open(args.manifest, "w", encoding="utf-8") as f:
+                json.dump(done, f, ensure_ascii=False, indent=1)
+        print(f"[batch] {len(done)} 颗完成")
+        return
 
-    tris = sum(len(o.data.polygons) for o in objs.values())
-    print(f"[stats] verts={sum(len(o.data.vertices) for o in objs.values())} faces={tris}")
+    spec = {
+        "id": "single",
+        "form": args.form,
+        "t": args.t, "w": args.w, "h": args.h, "rc": args.rc,
+        "term_a": args.term_a, "term_b": args.term_b, "term_gap": args.term_gap,
+        "label": args.label, "cap": args.cap,
+        "out": args.out,
+    }
+    spec = {k: v for k, v in spec.items() if v is not None}
+    if args.no_export:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        _mat_cache.clear()
+        if args.t: globals()["T"] = args.t
+        if args.w: globals()["W"] = args.w
+        if args.h: globals()["H"] = args.h
+        objs = build_prism(bpy.context.scene.collection) if args.form == "prism" \
+            else build_cylinder(bpy.context.scene.collection)
+        print("[stats] faces=", sum(len(o.data.polygons) for o in objs.values()))
+        return
 
-    if not args.no_export:
-        out = os.path.abspath(args.out)
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        for o in bpy.context.scene.objects:
-            o.select_set(o.name in objs)
-        bpy.context.view_layer.objects.active = objs["body"]
-        bpy.ops.export_scene.gltf(
-            filepath=out,
-            export_format="GLB",
-            use_selection=True,
-            export_apply=True,
-            export_yup=True,
-            export_materials="EXPORT",
-            export_image_format="AUTO",
-        )
-        print("[glb]", out, os.path.getsize(out) // 1024, "KB")
+    info = build_one(spec)
+    print("[stats]", info)
 
     if args.render:
         outdir = os.path.abspath(args.render)
@@ -542,10 +678,11 @@ def main():
         setup_world()
         cam, target, _floor = setup_render()
         tag = "prism" if args.form == "prism" else "cyl"
+        Hs = H if args.form == "prism" else CYL_H
         render_to(os.path.join(outdir, f"{tag}-hero.png"), cam, target,
-                  (0.80, -1.0, 0.42), 940, H * 0.52, lens=92)
+                  (0.80, -1.0, 0.42), Hs * 4.54, Hs * 0.52, lens=92)
         render_to(os.path.join(outdir, f"{tag}-cap.png"), cam, target,
-                  (0.55, -0.82, 0.62), 545, H * 0.965, lens=100)
+                  (0.55, -0.82, 0.62), Hs * 2.63, Hs * 0.965, lens=100)
 
 
 if __name__ == "__main__":

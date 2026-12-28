@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>电芯资产对比 · 程序化几何 vs Blender GLB</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #0d131b;
+        color: #cfe0f5;
+        font: 13px/1.5 -apple-system, "Helvetica Neue", "PingFang SC", sans-serif;
+        overflow: hidden;
+      }
+      #stage {
+        position: fixed;
+        inset: 0;
+      }
+      .tag {
+        position: fixed;
+        bottom: 22px;
+        width: 50%;
+        text-align: center;
+        pointer-events: none;
+      }
+      #tagA {
+        left: 0;
+      }
+      #tagB {
+        right: 0;
+      }
+      .tag b {
+        display: block;
+        font-size: 15px;
+        letter-spacing: 0.02em;
+      }
+      .tag span {
+        color: #7f93ab;
+        font-size: 12px;
+      }
+      #hint {
+        position: fixed;
+        top: 18px;
+        left: 50%;
+        transform: translateX(-50%);
+        color: #6e8299;
+        font-size: 12px;
+        letter-spacing: 0.04em;
+      }
+      #mid {
+        position: fixed;
+        top: 60px;
+        bottom: 70px;
+        left: 50%;
+        width: 1px;
+        background: linear-gradient(transparent, rgba(90, 120, 160, 0.35), transparent);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <div id="mid"></div>
+    <div id="hint">拖拽旋转 · 滚轮缩放</div>
+    <div class="tag" id="tagA"><b>程序化几何（当前）</b><span id="statA">—</span></div>
+    <div class="tag" id="tagB"><b>Blender 资产（GLB）</b><span id="statB">—</span></div>
+    <script type="module" src="/src/compare/main.ts"></script>
+  </body>
+</html>
