@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PlayCanvas · 电芯拖拽复制演示</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0c10; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  #hud {
+    position: fixed; left: 16px; top: 14px; pointer-events: none;
+    font: 12px/1.7 -apple-system, "PingFang SC", "Segoe UI", sans-serif;
+    color: #cbd5e1; letter-spacing: .2px;
+  }
+  #hud b { color: #7dd3fc; font-weight: 600; }
+  #stat { font-size: 13px; color: #94a3b8; }
+  #stat span { color: #e2e8f0; }
+  #hint {
+    position: fixed; left: 16px; bottom: 14px; max-width: 78vw;
+    font: 12px/1.6 -apple-system, "PingFang SC", "Segoe UI", sans-serif;
+    color: #7c8899;
+  }
+  #hint kbd {
+    font: 11px/1 ui-monospace, monospace; padding: 2px 5px; border-radius: 4px;
+    background: #1a1f27; color: #b6c2d1; border: 1px solid #2a323d;
+  }
+  #sel {
+    position: fixed; right: 16px; top: 14px; text-align: right; pointer-events: none;
+    font: 12px/1.7 -apple-system, "PingFang SC", "Segoe UI", sans-serif; color: #8a97a8;
+  }
+  #sel b { color: #7dd3fc; }
+  #load {
+    position: fixed; inset: 0; display: grid; place-items: center; color: #7dd3fc;
+    font: 13px/1 -apple-system, "PingFang SC", sans-serif; background: #0a0c10;
+    transition: opacity .4s; letter-spacing: 2px;
+  }
+</style>
+</head>
+<body>
+<canvas id="app"></canvas>
+<div id="hud"><div id="stat">FPS <span id="fps">--</span> · 电芯 <span id="count">0</span> · 绘制调用 <span id="dc">--</span></div></div>
+<div id="sel"><b id="selName">未选中</b><div id="selPos">点一颗电芯开始</div></div>
+<div id="hint">
+  拖空白处旋转 · 滚轮缩放 · 右键拖动平移 ｜ 点击选中 · 拖动移动 · <kbd>⌥</kbd>+拖动复制 · <kbd>↑↓←→</kbd> 阵列复制 · <kbd>Del</kbd> 删除 · <kbd>R</kbd> 复位 · <kbd>~</kbd> 换圆柱电芯
+</div>
+<div id="load">PACKFORGE · PLAYCANVAS</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

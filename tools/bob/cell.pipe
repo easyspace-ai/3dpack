@@ -1,0 +1,40 @@
+# LF280K 方壳电芯 · Bob-Pipe 参数化重建（单位 mm，Z 向上）
+units("mm")
+
+W = 71.5      # 厚
+D = 173.9     # 宽
+H = 207.2     # 总高
+R = 9.0       # 侧棱圆角
+TC = 4.6      # 露出的铝顶盖厚
+
+# ---- 1. 蓝膜包覆的壳体：竖直棱圆角 ----
+_skin = box(W, D, H - TC, z0=0) | fillet(vertical, R, segs=10)
+body = _skin | mat("plastic", color="#1b4a94", roughness=0.28, clearcoat=0.55)
+
+# ---- 2. 铝顶盖 ----
+_cap = box(W - 1.6, D - 1.6, TC + 5, z0=H - TC - 5) | fillet(vertical, 7, segs=8)
+cap = _cap | mat("brushed_steel", color="#c9ccd1", roughness=0.3, aniso=0.6)
+
+# ---- 3. 两个极柱（镀镍）：法兰 + 柱身 ----
+PY = 86.95 / 2
+_flange = cyl(16.5, 1.8, z0=H, segs=48)
+_post = cyl(14.0, 4.0, z0=H + 1.8, segs=48) | fillet(top_rim, 0.8, segs=3)
+_polem = _flange | add(_post, at=[(0, y, 0) for y in (-PY, PY)])
+poles = _polem | mat("nickel", color="#d8dade", metallic=1.0, roughness=0.14)
+
+# ---- 4. 绝缘垫圈：正极红 / 负极黑 ----
+ring_p = pipe(22.0, 17.8, 1.3, z0=H + 0.6, segs=48) | move(0, -PY, 0) | mat("rubber", color="#a8322c", roughness=0.5)
+ring_n = pipe(22.0, 17.8, 1.3, z0=H + 0.6, segs=48) | move(0,  PY, 0) | mat("rubber", color="#242526", roughness=0.5)
+
+# ---- 5. 防爆阀凸台 + 细槽 ----
+_vent = box(34, 16, 1.6, z0=H) | fillet(top_rim, 0.7, segs=3)
+_slot = box(26, 1.4, 2.0, z0=H - 0.4)
+vent = _vent | cut(_slot) | mat("nickel", color="#a9adb2", roughness=0.38)
+
+# ---- 6. 注液孔 ----
+hole = cyl(3.4, 1.6, z0=H + 0.2, segs=24) | move(0, 0, 0) | mat("hole_dark", color="#3a3d42", roughness=0.55)
+
+# 相机与光：给 --scene 导出用，three.js 侧会忽略
+camera((330, -380, 300), (0, 0, 104), fov=34)
+light("area", at=(-420, -520, 620), look=(0, 0, 100), power=900, size=500)
+light("area", at=(520, 260, 380), look=(0, 0, 100), power=420, size=380)

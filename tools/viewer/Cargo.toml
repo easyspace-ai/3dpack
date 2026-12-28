@@ -1,0 +1,11 @@
+[package]
+name = "viewer"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+jolteon-ir = { path = "../jolteon-ir" }
+jolteon-cpu = { path = "../jolteon-cpu" }
+jolteon-dsl = { path = "../jolteon-dsl" }
+jolteon-gpu = { path = "../jolteon-gpu" }
+minifb = "0.27"
