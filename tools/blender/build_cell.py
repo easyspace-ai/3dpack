@@ -111,6 +111,7 @@ class Builder:
               smooth_sides: bool = True, bottom: bool = False, top: bool = False):
         """rings: [(z, profile)]，相邻环之间连四边形；bottom/top 补端面。"""
         n = len(rings[0][1])
+        base = len(self.verts)  # 同一个 Builder 里可能已经堆了别的零件，索引必须从 base 起算
         for z, prof in rings:
             assert len(prof) == n, "堆叠的两个轮廓点数必须一致"
             for x, y in prof:
@@ -119,10 +120,10 @@ class Builder:
             z0, z1 = rings[k][0], rings[k + 1][0]
             for i in range(n):
                 j = (i + 1) % n
-                i0 = k * n + i
-                j0 = k * n + j
-                i1 = (k + 1) * n + i
-                j1 = (k + 1) * n + j
+                i0 = base + k * n + i
+                j0 = base + k * n + j
+                i1 = base + (k + 1) * n + i
+                j1 = base + (k + 1) * n + j
                 a = self.verts[i0]
                 bb = self.verts[j0]
                 c = self.verts[j1]
@@ -132,13 +133,12 @@ class Builder:
                 m = matfn(nrm.normalized()) if callable(matfn) else matfn
                 self.add_face([i0, j0, j1, i1], m, smooth_sides)
         if bottom:
-            base = 0
             m = matfn(Vector((0, 0, -1))) if callable(matfn) else matfn
             self.add_face(list(range(base + n - 1, base - 1, -1)), m, False)
         if top:
-            base = (len(rings) - 1) * n
+            tb = base + (len(rings) - 1) * n
             m = matfn(Vector((0, 0, 1))) if callable(matfn) else matfn
-            self.add_face(list(range(base, base + n)), m, False)
+            self.add_face(list(range(tb, tb + n)), m, False)
 
     def band(self, prof_out: list[tuple[float, float]], prof_in: list[tuple[float, float]],
              z0: float, z1: float, mat: int, smooth: bool = True):
