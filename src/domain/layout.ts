@@ -29,7 +29,7 @@ export function termHalf(type: CellType): number {
 
 /** 编号贴片的抬升量：一顶一底时正极在中心，编号要让到极柱之上 */
 export function numberLift(type: CellType): number {
-  return termLayoutOf(type) === 'both-ends' ? 3.9 : 0.9;
+  return termLayoutOf(type) === 'both-ends' ? 5.2 : 2.6;
 }
 
 /** 编号贴片沿宽向的偏移：一顶一底时让开正中间的极柱 */

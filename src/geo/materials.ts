@@ -5,7 +5,7 @@ export const C = {
   accent: 0x2f9cff,
   // 电芯本体：以前是偏近黑的藏青，反射环境光后整体发闷；抬亮到能看见蓝
   cellBody: 0x2263b8,
-  cellTop: 0xa8b6c8,
+  cellTop: 0xafbccc,
   pole: 0xc9d3e0,
   bar: 0xc9762a,
   epoxy: 0xe8dc8a,
@@ -43,34 +43,6 @@ export interface Mats {
   select: THREE.MeshBasicMaterial;
 }
 
-/** 拉丝金属的细纹理：等距细线 + 轻微噪声，让"银灰"不再是一块纯色 */
-function brushedTexture(): THREE.Texture {
-  const size = 256;
-  const cv = document.createElement('canvas');
-  cv.width = size;
-  cv.height = size;
-  const ctx = cv.getContext('2d')!;
-  ctx.fillStyle = '#c8c8c8';
-  ctx.fillRect(0, 0, size, size);
-  for (let y = 0; y < size; y += 1) {
-    const v = 190 + Math.round(Math.random() * 46);
-    ctx.fillStyle = `rgb(${v},${v},${v})`;
-    ctx.fillRect(0, y, size, 1);
-  }
-  for (let i = 0; i < 900; i += 1) {
-    const v = 150 + Math.round(Math.random() * 90);
-    ctx.fillStyle = `rgba(${v},${v},${v},0.35)`;
-    ctx.fillRect(Math.random() * size, Math.random() * size, Math.random() * 26 + 4, 1);
-  }
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 3);
-  tex.anisotropy = 8;
-  return tex;
-}
-
 export function createMaterials(): Mats {
   const clip: THREE.Plane[] = [];
   const base = { metalness: 0.35, roughness: 0.4, clippingPlanes: clip, clipShadows: true } as const;
@@ -91,9 +63,8 @@ export function createMaterials(): Mats {
     cellTop: new THREE.MeshPhysicalMaterial({
       color: C.cellTop,
       ...base,
-      map: brushedTexture(),
-      metalness: 0.78,
-      roughness: 0.34,
+      metalness: 0.72,
+      roughness: 0.4,
       clearcoat: 0.1,
       clearcoatRoughness: 0.35,
     }),
@@ -122,9 +93,10 @@ export function createMaterials(): Mats {
       metalness: 0.05,
       roughness: 0.8,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.16,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      // 单面：双面半透明箱板在转动时会前后两层混色，盖板看起来"发虚/忽明忽暗"
+      side: THREE.FrontSide,
     }),
     // 线缆：硅胶线，柔光上有一层薄高光
     cablePlus: new THREE.MeshPhysicalMaterial({

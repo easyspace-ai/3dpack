@@ -285,7 +285,11 @@ export class Viewport {
     key.shadow.camera.bottom = -900;
     key.shadow.camera.near = 100;
     key.shadow.camera.far = 3000;
-    key.shadow.bias = -0.0006;
+    // 平顶面上方浮着铜排/极柱这种薄件，只用 bias 会在顶面留下一片随视角抖动的暗斑（阴影痤疮）。
+    // normalBias 沿法线把采样点顶开 2mm，顶面才干净。
+    key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 2;
+    key.shadow.radius = 2;
     this.scene.add(key);
 
     const fill = new THREE.DirectionalLight(0x9fc6ff, 0.28);
